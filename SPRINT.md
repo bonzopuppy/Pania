@@ -8,12 +8,14 @@ Current: **Sprint 2d — Journal UX & Features**
 
 ### Sprint 2d: Journal UX & Features
 - [ ] Fix: follow-ups to initial voice card not being saved (bug)
-- [ ] Delete individual journal entries from the UI
 - [ ] Conversational follow-up after voice selection
 - [ ] Privacy Pledge page (Day One-style, plain language)
 - [ ] Data export feature
 - [ ] Timestamps on all entries
 - [ ] Multiple cards display on My Journals page — rethink layout
+- [ ] Add a "Forgot password" screen (reset plumbing exists, no UI offers it)
+- [ ] Fix: delete button overlaps the "+" button on the last journal entry (bug)
+- [ ] Fix: text input appears twice when a physical keyboard is attached (bug)
 
 ## Backlog
 
@@ -73,3 +75,6 @@ Current: **Sprint 2d — Journal UX & Features**
 
 ### Sprint 2c: Monetization Decision
 - [x] Decided on freemium with voice-based gating (2026-02-14)
+
+### Sprint 2d: Journal UX & Features
+- [x] Delete individual journal entries from the UI (2026-12-21)
