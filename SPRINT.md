@@ -17,6 +17,7 @@ Current: **Sprint 2d — Journal UX & Features**
 ### Sprint 2e: Landing Page Redesign
 - [ ] Confirm the departures from Figma (shortened Merton quote, three card tints, Terms/Privacy links, phone layout)
 - [ ] Check the new page on a real phone at pania.world
+- [ ] Confirm a newly shared pania.world link shows the new logo in its preview
 
 ## Backlog
 
@@ -95,3 +96,5 @@ Current: **Sprint 2d — Journal UX & Features**
 - [x] Rebuild the landing page from the Layout 3 Figma design (2026-12-21)
 - [x] Add motion: self-typing conversation, logo opening and scroll fades on phones (2026-12-21)
 - [x] Merge the landing page redesign so it goes live on pania.world (2026-12-21)
+- [x] Replace the old logo in the share preview and browser tab icon (2026-12-21)
+- [x] Connect the pania.world site to GitHub so merges publish automatically (2026-12-21)
