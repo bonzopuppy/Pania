@@ -9,7 +9,7 @@ import Reanimated, {
   runOnJS,
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
+import { router, useNavigation } from 'expo-router';
 
 import { Fonts } from '@/constants/theme';
 import { getUserId } from '@/services/storage';
@@ -31,9 +31,14 @@ export default function Index() {
   const contentOpacity = useSharedValue(1);
   const contentScale = useSharedValue(1);
 
+  const navigation = useNavigation();
+
   const navigate = useCallback((dest: string) => {
+    // If a link opened the app on another screen (e.g. the emailed password-reset
+    // link), that screen is on top of this one: leave it alone.
+    if (!navigation.isFocused()) return;
     router.replace(dest as any);
-  }, []);
+  }, [navigation]);
 
   const startTransition = useCallback((dest: '/welcome' | '/chat') => {
     contentOpacity.value = withTiming(0, {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -18,11 +18,12 @@ import Reanimated, {
   Easing,
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Fonts, Typography, Spacing } from '@/constants/theme';
 import { signIn, signInWithOAuth, type OAuthProvider } from '@/services/auth';
+import ForgotPasswordSheet from '@/components/auth/ForgotPasswordSheet';
 
 // SVG imports
 import PaniaPattern from '@/assets/images/patterns/pania-pattern.svg';
@@ -49,6 +50,17 @@ export default function SignInScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  // ?forgot=1 opens the forgot-password sheet straight away (used after an expired reset link)
+  const { forgot } = useLocalSearchParams<{ forgot?: string }>();
+  const [forgotPasswordVisible, setForgotPasswordVisible] = useState(forgot === '1');
+
+  // Close the sheet when another screen takes over, e.g. when the emailed reset
+  // link opens the "set a new password" sheet while this one is still showing
+  useFocusEffect(
+    useCallback(() => {
+      return () => setForgotPasswordVisible(false);
+    }, [])
+  );
   const scrollViewRef = useRef<ScrollView>(null);
 
   // Pattern rotation animation
@@ -268,6 +280,25 @@ export default function SignInScreen() {
               </Text>
             )}
           </Pressable>
+
+          {/* Forgot Password Link */}
+          <Pressable
+            onPress={() => setForgotPasswordVisible(true)}
+            disabled={loading}
+            hitSlop={8}
+            style={styles.forgotPasswordLink}
+          >
+            {({ pressed }) => (
+              <Text
+                style={[
+                  styles.forgotPasswordText,
+                  { fontFamily: Fonts.sansBold, opacity: pressed ? 0.6 : 1 },
+                ]}
+              >
+                Forgot your password?
+              </Text>
+            )}
+          </Pressable>
         </View>
 
         {/* Create Account Link */}
@@ -289,6 +320,11 @@ export default function SignInScreen() {
             </Pressable>
           </View>
       </ScrollView>
+
+      <ForgotPasswordSheet
+        visible={forgotPasswordVisible}
+        onClose={() => setForgotPasswordVisible(false)}
+      />
     </View>
   );
 }
@@ -404,12 +440,19 @@ const styles = StyleSheet.create({
   buttonDisabled: {
     opacity: 0.5,
   },
+  forgotPasswordLink: {
+    marginTop: Spacing.lg,
+  },
+  forgotPasswordText: {
+    fontSize: Typography.label.fontSize,
+    color: FigmaColors.text,
+  },
   createAccountContainer: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
     gap: Spacing.xs,
-    marginTop: Spacing.xxl,
+    marginTop: 39, // Figma: 39pt between the forgot-password link and this row
     marginBottom: Spacing.xl,
   },
   createAccountText: {
