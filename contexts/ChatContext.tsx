@@ -262,7 +262,8 @@ interface ChatContextValue {
   submitUserInput: (text: string) => void;
   addClarifyingQuestion: (acknowledgment: string, question: string) => void;
   submitUserResponse: (text: string) => void;
-  submitReflection: (text: string) => void;
+  submitReflection: (text: string, options?: { messageAlreadyAdded?: boolean }) => void;
+  addUserMessage: (text: string) => void;
   addReflectionAcknowledgment: (text: string) => void;
   addVoicesIntro: (text: string) => void;
   showVoiceCards: (voices: Passage[]) => void;
@@ -333,11 +334,22 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: 'SET_STAGE', stage: 'loading_voices' });
   }, []);
 
-  const submitReflection = useCallback((text: string) => {
+  // Show (and, via auto-save, store) something the user typed without changing the stage.
+  // Used when we need to ask the AI what the user meant before deciding what happens next.
+  const addUserMessage = useCallback((text: string) => {
     dispatch({
       type: 'ADD_MESSAGE',
       message: { type: 'user_response', text, id: generateId() },
     });
+  }, []);
+
+  const submitReflection = useCallback((text: string, options?: { messageAlreadyAdded?: boolean }) => {
+    if (!options?.messageAlreadyAdded) {
+      dispatch({
+        type: 'ADD_MESSAGE',
+        message: { type: 'user_response', text, id: generateId() },
+      });
+    }
     // Store reflection in clarification field
     dispatch({ type: 'SET_CLARIFICATION', clarification: text });
     dispatch({ type: 'SET_STAGE', stage: 'generating_acknowledgment' });
@@ -489,6 +501,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     addClarifyingQuestion,
     submitUserResponse,
     submitReflection,
+    addUserMessage,
     addReflectionAcknowledgment,
     addVoicesIntro,
     showVoiceCards,
