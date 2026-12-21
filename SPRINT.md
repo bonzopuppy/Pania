@@ -13,7 +13,6 @@ Current: **Sprint 2d — Journal UX & Features**
 - [ ] Timestamps on all entries
 - [ ] Multiple cards display on My Journals page — rethink layout
 - [ ] Add a "Forgot password" screen (reset plumbing exists, no UI offers it)
-- [ ] Fix: text input appears twice when a physical keyboard is attached (bug)
 
 ## Backlog
 
@@ -79,3 +78,4 @@ Current: **Sprint 2d — Journal UX & Features**
 - [x] Fix: follow-ups to initial voice card not being saved (bug) (2026-12-21)
 - [x] Fix: delete button overlaps the "+" button on the last journal entry (bug) (2026-12-21)
 - [x] Add `.env` to `.gitignore` (2026-12-21)
+- [x] Fix: text input appears twice when a physical keyboard is attached (bug) (2026-12-21)
