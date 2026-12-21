@@ -25,11 +25,15 @@ interface JournalEntryCardProps {
   onPress?: (entry: JournalEntry) => void;
   onContinue?: (entry: JournalEntry) => void;
   onDelete?: (entry: JournalEntry) => void;
+  // Called as the delete button starts to slide into view, with the card's
+  // outer view so the screen can measure where it sits.
+  onSwipeOpen?: (card: View | null) => void;
 }
 
-export default function JournalEntryCard({ entry, onPress, onContinue, onDelete }: JournalEntryCardProps) {
+export default function JournalEntryCard({ entry, onPress, onContinue, onDelete, onSwipeOpen }: JournalEntryCardProps) {
   const fonts = Fonts;
   const swipeableRef = useRef<Swipeable>(null);
+  const cardRef = useRef<View>(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
 
   const isComplete = !!entry.thinker;
@@ -144,11 +148,13 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete 
   // Incomplete entry card (no voice selected)
   if (!isComplete) {
     return (
+      <View ref={cardRef} collapsable={false}>
       <Swipeable
         ref={swipeableRef}
         renderRightActions={onDelete ? renderRightActions : undefined}
         overshootRight={false}
         friction={2}
+        onSwipeableWillOpen={() => onSwipeOpen?.(cardRef.current)}
       >
       {deleteModal}
       <Pressable
@@ -214,16 +220,19 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete 
         </BlurView>
       </Pressable>
       </Swipeable>
+      </View>
     );
   }
 
   // Complete entry card (with voice selected)
   return (
+    <View ref={cardRef} collapsable={false}>
     <Swipeable
       ref={swipeableRef}
       renderRightActions={onDelete ? renderRightActions : undefined}
       overshootRight={false}
       friction={2}
+      onSwipeableWillOpen={() => onSwipeOpen?.(cardRef.current)}
     >
     {deleteModal}
     <Pressable
@@ -313,6 +322,7 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete 
       </BlurView>
     </Pressable>
     </Swipeable>
+    </View>
   );
 }
 
