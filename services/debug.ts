@@ -30,7 +30,6 @@ export async function testConnection() {
     } else if (user) {
       console.log('   ✅ User authenticated');
       console.log('   User ID:', user.id);
-      console.log('   Email:', user.email);
     } else {
       console.log('   ⚠️  No user authenticated');
     }
