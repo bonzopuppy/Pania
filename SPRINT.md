@@ -98,3 +98,4 @@ Current: **Sprint 2d — Journal UX & Features**
 - [x] Merge the landing page redesign so it goes live on pania.world (2026-12-21)
 - [x] Replace the old logo in the share preview and browser tab icon (2026-12-21)
 - [x] Connect the pania.world site to GitHub so merges publish automatically (2026-12-21)
+- [x] Keep the desktop description visible when a narrow window is widened (2026-12-21)
