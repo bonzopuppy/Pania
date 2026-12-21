@@ -109,6 +109,44 @@ Respond in JSON only — no markdown, no explanation:
 // "Respond in JSON only" prompts plus parseJSON.
 const DEFAULT_MODEL = 'claude-sonnet-5-5';
 
+// Time limits. Without these a stalled connection leaves the user watching a
+// spinner until the phone or the server gives up, which can take minutes.
+const TIMEOUT_MS = {
+  clarify: 30_000,
+  wisdom: 60_000, // four passages, the longest reply
+  acknowledgment: 30_000,
+  intent: 15_000,
+};
+
+/** Thrown when an AI call ran out of time. */
+export class AITimeoutError extends Error {
+  constructor() {
+    super('AI call timed out');
+    this.name = 'AITimeoutError';
+  }
+}
+
+/**
+ * Run an AI request with a hard time limit. The request gets an abort signal so
+ * it is cancelled when time is up, and the race guarantees we stop waiting even
+ * if the cancel is not honoured (for example while reading a streamed body).
+ */
+async function withTimeout<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new AITimeoutError());
+    }, ms);
+  });
+  try {
+    return await Promise.race([run(controller.signal), timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 class AIService {
   private cachedEmail: string | null = null;
 
@@ -124,7 +162,7 @@ class AIService {
   private async callClaude(
     systemPrompt: string,
     userMessage: string,
-    options?: { model?: string; max_tokens?: number; prefill?: string }
+    options?: { model?: string; max_tokens?: number; prefill?: string; signal?: AbortSignal }
   ): Promise<string> {
     const messages: Array<{ role: string; content: string }> = [
       { role: 'user', content: userMessage },
@@ -140,6 +178,7 @@ class AIService {
         model: options?.model || DEFAULT_MODEL,
         max_tokens: options?.max_tokens || 1024,
       },
+      signal: options?.signal,
     });
 
     if (error) {
@@ -162,7 +201,7 @@ class AIService {
   private async callClaudeStreaming(
     systemPrompt: string,
     userMessage: string,
-    options?: { model?: string; max_tokens?: number; prefill?: string }
+    options?: { model?: string; max_tokens?: number; prefill?: string; signal?: AbortSignal }
   ): Promise<string> {
     const messages: Array<{ role: string; content: string }> = [
       { role: 'user', content: userMessage },
@@ -179,6 +218,7 @@ class AIService {
         max_tokens: options?.max_tokens || 1024,
         stream: true,
       },
+      signal: options?.signal,
     });
 
     if (error) {
@@ -235,24 +275,24 @@ class AIService {
     }
   }
 
+  // Each of the calls below throws when the AI could not be reached, ran out of
+  // time, or sent back something unusable. Callers show the "couldn't respond"
+  // note; nothing here returns stand-in content dressed up as a real reply.
+
   async getClarifyingQuestion(userInput: string): Promise<ClarifyResponse> {
     const safeInput = await this.anonymizeText(userInput);
-    const response = await this.callClaudeStreaming(
-      CLARIFY_SYSTEM_PROMPT,
-      `The user shared: "${safeInput}"`,
-      { max_tokens: 1024 }
+    const response = await withTimeout(TIMEOUT_MS.clarify, (signal) =>
+      this.callClaudeStreaming(CLARIFY_SYSTEM_PROMPT, `The user shared: "${safeInput}"`, {
+        max_tokens: 1024,
+        signal,
+      })
     );
 
-    try {
-      return this.parseJSON<ClarifyResponse>(response);
-    } catch (e) {
-      console.error('Failed to parse clarify response:', response);
-      // Fallback response
-      return {
-        acknowledgment: 'That sounds meaningful.',
-        question: 'What feeling comes up most strongly when you think about this?',
-      };
+    const parsed = this.parseJSON<ClarifyResponse>(response);
+    if (!parsed?.question) {
+      throw new Error('Clarifying question missing from AI reply');
     }
+    return parsed;
   }
 
   async getWisdomPassages(
@@ -273,22 +313,21 @@ When asked to clarify, they said: "${safeClarification}"
 ${safeContext ? `Additional context from the conversation:\n${safeContext}\n` : ''}${excludeThinkers?.length ? `IMPORTANT: Do NOT include passages from these thinkers who were already shown: ${excludeThinkers.join(', ')}\n` : ''}
 Please surface 4 NEW passages from different traditions that speak to this situation.`;
 
-    const response = await this.callClaudeStreaming(
-      WISDOM_SYSTEM_PROMPT,
-      userMessage,
-      // Four passages plus any model thinking; a truncated reply fails to parse
-      { max_tokens: 4096 }
+    const response = await withTimeout(TIMEOUT_MS.wisdom, (signal) =>
+      this.callClaudeStreaming(
+        WISDOM_SYSTEM_PROMPT,
+        userMessage,
+        // Four passages plus any model thinking; a truncated reply fails to parse
+        { max_tokens: 4096, signal }
+      )
     );
 
-    try {
-      return this.parseJSON<WisdomResponse>(response);
-    } catch (e) {
-      console.error('Failed to parse wisdom response:', response);
-      // Return fallback passages
-      return {
-        passages: getFallbackPassages(),
-      };
+    const parsed = this.parseJSON<WisdomResponse>(response);
+    const passages = (parsed?.passages ?? []).filter((p) => p?.text && p?.thinker);
+    if (passages.length === 0) {
+      throw new Error('No passages in AI reply');
     }
+    return { passages };
   }
 
   async getReflectionAcknowledgment(
@@ -316,87 +355,37 @@ Then, in a SEPARATE paragraph (use \\n\\n), ask if they'd like to hear more voic
 Respond in JSON only — no markdown, no explanation:
 {"acknowledgment": "your response with two paragraphs separated by \\n\\n"}`;
 
-    const response = await this.callClaudeStreaming(systemPrompt, safeReflection, {
-      max_tokens: 2048,
-    });
+    const response = await withTimeout(TIMEOUT_MS.acknowledgment, (signal) =>
+      this.callClaudeStreaming(systemPrompt, safeReflection, {
+        max_tokens: 2048,
+        signal,
+      })
+    );
 
-    try {
-      return this.parseJSON<ReflectionAcknowledgmentResponse>(response);
-    } catch (e) {
-      console.error('Failed to parse reflection acknowledgment response:', response);
-      // Fallback response
-      return {
-        acknowledgment: "Thank you for sharing that reflection.\n\nWould you like to hear more voices on this?",
-      };
+    const parsed = this.parseJSON<ReflectionAcknowledgmentResponse>(response);
+    if (!parsed?.acknowledgment) {
+      throw new Error('Acknowledgment missing from AI reply');
     }
+    return parsed;
   }
 
   async classifyIntent(userMessage: string): Promise<IntentClassificationResponse> {
     const safeMessage = await this.anonymizeText(userMessage);
-    const response = await this.callClaude(INTENT_CLASSIFICATION_PROMPT, safeMessage, {
-      model: 'claude-haiku-4-5-20251001',
-      max_tokens: 64,
-      prefill: '{',
-    });
+    const response = await withTimeout(TIMEOUT_MS.intent, (signal) =>
+      this.callClaude(INTENT_CLASSIFICATION_PROMPT, safeMessage, {
+        model: 'claude-haiku-4-5-20251001',
+        max_tokens: 64,
+        prefill: '{',
+        signal,
+      })
+    );
 
-    try {
-      return this.parseJSON<IntentClassificationResponse>(response);
-    } catch (e) {
-      console.error('Failed to parse intent classification:', response);
-      // Fallback: treat as continue_reflecting to be safe
-      return {
-        intent: 'continue_reflecting',
-        confidence: 0.5,
-      };
+    const parsed = this.parseJSON<IntentClassificationResponse>(response);
+    if (parsed?.intent !== 'wants_more_voices' && parsed?.intent !== 'continue_reflecting') {
+      throw new Error('Intent missing from AI reply');
     }
+    return parsed;
   }
-}
-
-// Fallback passages in case API fails
-function getFallbackPassages(): Passage[] {
-  return [
-    {
-      id: 'ma-med-12-4',
-      tradition: 'stoicism',
-      thinker: 'Marcus Aurelius',
-      thinkerDates: '121-180 AD',
-      role: 'Stoic philosopher',
-      text: '"It never ceases to amaze me: we all love ourselves more than other people, but care more about their opinion than our own."',
-      source: 'Meditations',
-      context: 'Written during his reign as Roman Emperor, while facing war and plague.',
-      reflectionQuestion: 'Whose opinion are you valuing more than your own right now?',
-    },
-    {
-      id: 'gal-1-10',
-      tradition: 'christianity',
-      thinker: 'Paul the Apostle',
-      role: 'Christian scripture',
-      text: '"Am I now trying to win the approval of human beings, or of God?"',
-      source: 'Galatians 1:10',
-      context: 'Paul wrote this letter defending his message against those who questioned his authority.',
-      reflectionQuestion: 'Whose approval are you seeking right now?',
-    },
-    {
-      id: 'rumi-prison',
-      tradition: 'sufism',
-      thinker: 'Rumi',
-      thinkerDates: '1207-1273',
-      role: 'Sufi poet',
-      text: '"Why do you stay in prison when the door is so wide open?"',
-      context: 'Rumi was a 13th-century Persian poet whose work explores themes of divine love and freedom.',
-      reflectionQuestion: 'What door might be open for you that you haven\'t walked through?',
-    },
-    {
-      id: 'tnh-letting-go',
-      tradition: 'buddhism',
-      thinker: 'Thich Nhat Hanh',
-      thinkerDates: '1926-2022',
-      role: 'Buddhist teacher',
-      text: '"Letting go gives us freedom, and freedom is the only condition for happiness."',
-      context: 'Thich Nhat Hanh was a Vietnamese Buddhist monk who taught mindfulness for over 60 years.',
-      reflectionQuestion: 'What would you need to let go of to feel more free right now?',
-    },
-  ];
 }
 
 export const aiService = new AIService();
