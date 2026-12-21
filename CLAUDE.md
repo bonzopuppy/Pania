@@ -21,6 +21,11 @@ This project uses a sprint document to track tasks. A dashboard aggregates these
 - Detailed sprint roadmap: `docs/specs/future-sprints.md`
 - Security and privacy decisions: `docs/specs/security.md`
 
+## Design Source
+
+The Figma designs live on the **Pania** page of the "Labs" file (a multi-project file; ignore the other pages):
+https://www.figma.com/design/gctLQp0mLfIxhkmpNPNFMO/Labs
+
 ## Design Implementation Rules
 
 1. **Never make assumptions based on "common design patterns"** - Always confirm with the user before making any design decisions that aren't explicitly specified in the Figma designs.
