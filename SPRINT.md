@@ -12,8 +12,7 @@ Current: **Sprint 2d — Journal UX & Features**
 - [ ] Data export feature
 - [ ] Multiple cards display on My Journals page — rethink layout
 - [ ] Test password reset end to end from a TestFlight build (needs `pania://reset-password` in Supabase redirect URLs)
-- [ ] Fix: send button taps ignored when a physical keyboard is attached (bug)
-- [ ] Fix: after continuing an entry from My Journals, a message can go to an older hidden copy of the chat (bug)
+- [ ] Ship a TestFlight build with the physical-keyboard send button fix (not in build 4)
 
 ### Sprint 2e: Landing Page Redesign
 - [ ] Confirm the departures from Figma (shortened Merton quote, three card tints, Terms/Privacy links, phone layout)
@@ -87,6 +86,9 @@ Current: **Sprint 2d — Journal UX & Features**
 - [x] Timestamps on all entries (2026-12-21)
 - [x] Add a "Forgot password" screen and in-app "Set new password" sheet (2026-12-21)
 - [x] Show an honest "Pania couldn't respond" note with Retry when the AI fails, instead of canned replies (2026-12-21)
+- [x] Fix: send button taps ignored when a physical keyboard is attached (bug) (2026-12-21)
+- [x] Fix: after continuing an entry from My Journals, a message can go to an older hidden copy of the chat (bug) (2026-12-21)
+- [x] Ship TestFlight build 4 with the Sonnet 5.5 switch and Sprint 2d fixes (2026-12-21)
 
 ### Sprint 2e: Landing Page Redesign
 - [x] Record the Figma design source in project guidelines (2026-12-21)
