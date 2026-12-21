@@ -15,6 +15,10 @@ Current: **Sprint 2d — Journal UX & Features**
 - [ ] Fix: send button taps ignored when a physical keyboard is attached (bug)
 - [ ] Fix: after continuing an entry from My Journals, a message can go to an older hidden copy of the chat (bug)
 
+### Sprint 2e: Landing Page Redesign
+- [ ] Confirm the departures from Figma (shortened Merton quote, three card tints, Terms/Privacy links, phone layout)
+- [ ] Check the new page on a real phone at pania.world
+
 ## Backlog
 
 ### Sprint 3: Monetization
@@ -83,3 +87,9 @@ Current: **Sprint 2d — Journal UX & Features**
 - [x] Timestamps on all entries (2026-12-21)
 - [x] Add a "Forgot password" screen and in-app "Set new password" sheet (2026-12-21)
 - [x] Show an honest "Pania couldn't respond" note with Retry when the AI fails, instead of canned replies (2026-12-21)
+
+### Sprint 2e: Landing Page Redesign
+- [x] Record the Figma design source in project guidelines (2026-12-21)
+- [x] Rebuild the landing page from the Layout 3 Figma design (2026-12-21)
+- [x] Add motion: self-typing conversation, logo opening and scroll fades on phones (2026-12-21)
+- [x] Merge the landing page redesign so it goes live on pania.world (2026-12-21)
