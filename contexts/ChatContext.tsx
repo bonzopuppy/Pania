@@ -264,6 +264,8 @@ interface ChatContextValue {
   submitUserResponse: (text: string) => void;
   submitReflection: (text: string, options?: { messageAlreadyAdded?: boolean }) => void;
   addUserMessage: (text: string) => void;
+  setUserInput: (text: string) => void;
+  setClarification: (text: string) => void;
   addReflectionAcknowledgment: (text: string) => void;
   addVoicesIntro: (text: string) => void;
   showVoiceCards: (voices: Passage[]) => void;
@@ -341,6 +343,16 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       type: 'ADD_MESSAGE',
       message: { type: 'user_response', text, id: generateId() },
     });
+  }, []);
+
+  // Used when the user adds to what they wrote after an AI call failed: the text the
+  // next AI call is built from has to include the addition.
+  const setUserInput = useCallback((text: string) => {
+    dispatch({ type: 'SET_USER_INPUT', input: text });
+  }, []);
+
+  const setClarification = useCallback((text: string) => {
+    dispatch({ type: 'SET_CLARIFICATION', clarification: text });
   }, []);
 
   const submitReflection = useCallback((text: string, options?: { messageAlreadyAdded?: boolean }) => {
@@ -502,6 +514,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     submitUserResponse,
     submitReflection,
     addUserMessage,
+    setUserInput,
+    setClarification,
     addReflectionAcknowledgment,
     addVoicesIntro,
     showVoiceCards,

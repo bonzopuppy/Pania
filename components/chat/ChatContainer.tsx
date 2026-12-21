@@ -5,9 +5,9 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Colors, Fonts, Spacing, BorderRadius, Typography } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useChat, ChatStage } from '@/contexts/ChatContext';
-import { aiService, Passage } from '@/services/ai';
+import { aiService, AITimeoutError, Passage } from '@/services/ai';
 import { getUserName, getUserId, clearOnboarding } from '@/services/storage';
-import { saveJournalEntry, updateJournalEntry, getJournalEntry, CreateJournalEntryParams } from '@/services/journal';
+import { saveJournalEntry, updateJournalEntry, getJournalEntry, CreateJournalEntryParams, ConversationData } from '@/services/journal';
 import { supabase } from '@/services/supabase';
 import { resetEverything } from '@/services/debug';
 import { router } from 'expo-router';
@@ -15,12 +15,34 @@ import SignupModal from '@/components/SignupModal';
 
 import ChatMessageList from './ChatMessageList';
 import ChatInput, { ChatInputRef } from './ChatInput';
+import AiErrorNote from './AiErrorNote';
 
 // Figma design colors - cream/peach gradient background (from Prompt screen)
 const FigmaColors = {
   gradientTop: '#FFD494',
   gradientBottom: '#FFEFC8',
 };
+
+// One AI request, with everything needed to run it again exactly as it was.
+type AiCall =
+  | { kind: 'clarify'; userInput: string }
+  | { kind: 'voices'; userInput: string; clarification: string }
+  | { kind: 'more_voices'; userInput: string; clarification: string; context: string; exclude: string[] }
+  | { kind: 'acknowledgment'; userInput: string; voice: Passage; reflection: string }
+  | { kind: 'intent'; text: string };
+
+const AI_LOADING_TEXT: Record<AiCall['kind'], string> = {
+  clarify: 'Thinking...',
+  voices: 'Finding wisdom...',
+  more_voices: 'Finding more wisdom...',
+  acknowledgment: 'Reflecting...',
+  intent: 'Understanding...',
+};
+
+// How long to wait for the "are the user's words stored?" check before giving up on it.
+const SAVE_CHECK_TIMEOUT_MS = 10_000;
+
+const isTypedMessage = (m: { type: string }) => m.type === 'user_input' || m.type === 'user_response';
 
 interface ChatContainerProps {
   onOpenJournals?: () => void;
@@ -41,6 +63,8 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     submitUserResponse,
     submitReflection,
     addUserMessage,
+    setUserInput,
+    setClarification,
     addReflectionAcknowledgment,
     addVoicesIntro,
     showVoiceCards,
@@ -50,7 +74,6 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     prepareForMoreVoices,
     setLoading,
     setSaved,
-    setError,
     setStage,
     addShownThinkers,
     setJournalEntryId,
@@ -64,6 +87,18 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   const [showSignupModal, setShowSignupModal] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [showDevMenu, setShowDevMenu] = useState(false);
+  // Set when an AI call has failed (after one quiet retry). Drives the note above the text box.
+  const [aiFailure, setAiFailure] = useState<{ call: AiCall; wordsSaved: boolean } | null>(null);
+
+  // Latest state for code that runs after an await, where the values captured when
+  // the function started may be out of date.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const getConversationDataRef = useRef(getConversationData);
+  getConversationDataRef.current = getConversationData;
+  // The in-flight creation of this conversation's journal entry, so a failure that
+  // arrives before it finishes can wait for the entry instead of assuming there is none.
+  const initialEntryRef = useRef<Promise<string | null> | null>(null);
 
   // For triple-tap dev menu
   const tapCountRef = useRef(0);
@@ -73,13 +108,13 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   const chatInputRef = useRef<ChatInputRef>(null);
 
   // Create initial journal entry when user first submits input
-  const createInitialEntry = async (text: string) => {
+  const createInitialEntry = async (text: string): Promise<string | null> => {
     // Check Supabase auth directly (not AsyncStorage) to ensure consistency with saveJournalEntry
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
       // Not logged in - can't create entry
       console.log('createInitialEntry: User not authenticated with Supabase, skipping entry creation');
-      return;
+      return null;
     }
     console.log('createInitialEntry: User authenticated, creating entry for:', text.substring(0, 50));
 
@@ -106,16 +141,18 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
       const { entry, error } = await saveJournalEntry(params);
       if (error) {
         console.error('Failed to save initial journal entry:', error);
-        return;
+        return null;
       }
       if (entry) {
         setJournalEntryId(entry.id);
         console.log('Created initial journal entry:', entry.id);
-      } else {
-        console.warn('No entry returned from saveJournalEntry');
+        return entry.id;
       }
+      console.warn('No entry returned from saveJournalEntry');
+      return null;
     } catch (error) {
       console.error('Failed to create initial entry:', error);
+      return null;
     }
   };
 
@@ -239,62 +276,211 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     return () => clearTimeout(timer);
   }, [state.messages.length, state.stage, state.selectedVoice, state.journalEntryId]);
 
+  // Store the conversation now and check, from what the database hands back, that
+  // everything the user typed is in it. The failure note only claims "Your words are
+  // saved." when this returns true.
+  const confirmWordsSaved = async (): Promise<boolean> => {
+    const check = async (): Promise<boolean> => {
+      // Let any message added just before the failure reach the state first.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      let entryId = stateRef.current.journalEntryId;
+      if (!entryId && initialEntryRef.current) {
+        entryId = await initialEntryRef.current;
+      }
+
+      const current = stateRef.current;
+      const snapshot = getConversationDataRef.current();
+      const typed = snapshot.messages.filter(isTypedMessage).map((m) => (m as { text: string }).text);
+      if (typed.length === 0) return false;
+
+      const fields: CreateJournalEntryParams = {
+        userInput: current.userInput,
+        clarification: current.clarification || undefined,
+        conversationData: snapshot,
+      };
+
+      const { entry, error } = entryId
+        ? await updateJournalEntry(entryId, fields)
+        : await saveJournalEntry(fields);
+      if (error || !entry) return false;
+      if (!entryId) setJournalEntryId(entry.id);
+
+      const stored = entry.conversation_data as ConversationData | null;
+      const storedTyped = Array.isArray(stored?.messages)
+        ? stored!.messages.filter(isTypedMessage).map((m) => (m as { text: string }).text)
+        : [];
+      return typed.every((text) => storedTyped.includes(text));
+    };
+
+    try {
+      return await Promise.race([
+        check(),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), SAVE_CHECK_TIMEOUT_MS)),
+      ]);
+    } catch (error) {
+      console.error('Could not confirm the conversation was saved:', error);
+      return false;
+    }
+  };
+
+  // Build conversation context for fetching new voices
+  const buildConversationContext = (): string => {
+    const current = stateRef.current;
+    // Extract key user messages and reflections
+    const relevantMessages = current.messages
+      .filter(isTypedMessage)
+      .map(m => (m as { text: string }).text);
+
+    if (current.selectedVoice) {
+      return `User has engaged with wisdom from ${current.selectedVoice.thinker}. Their reflections: ${relevantMessages.slice(-3).join(' | ')}`;
+    }
+    return relevantMessages.slice(-3).join(' | ');
+  };
+
+  const moreVoicesCall = (): AiCall => ({
+    kind: 'more_voices',
+    userInput: stateRef.current.userInput,
+    clarification: stateRef.current.clarification,
+    context: buildConversationContext(),
+    exclude: stateRef.current.shownThinkers, // Exclude previously shown thinkers
+  });
+
+  // Make the request and return what to do with the answer. Throws on any failure.
+  const performAi = async (call: AiCall): Promise<() => void> => {
+    switch (call.kind) {
+      case 'clarify': {
+        const response = await aiService.getClarifyingQuestion(call.userInput);
+        return () => addClarifyingQuestion(response.acknowledgment, response.question);
+      }
+      case 'voices': {
+        const response = await aiService.getWisdomPassages(call.userInput, call.clarification);
+        return () => {
+          setAvailableVoices(response.passages);
+          addShownThinkers(response.passages.map(p => p.thinker)); // Track what we showed
+          addVoicesIntro('Here are some voices that might speak to your situation:');
+          showVoiceCards(response.passages);
+        };
+      }
+      case 'more_voices': {
+        const response = await aiService.getWisdomPassages(
+          call.userInput,
+          call.clarification,
+          call.context,
+          call.exclude
+        );
+        return () => {
+          // Collapse the current voice only now that there is something to show
+          // instead; if the request fails the conversation is left as it was.
+          prepareForMoreVoices();
+          setAvailableVoices(response.passages);
+          addShownThinkers(response.passages.map(p => p.thinker));
+          showVoiceCards(response.passages);
+        };
+      }
+      case 'acknowledgment': {
+        const response = await aiService.getReflectionAcknowledgment(
+          call.userInput,
+          call.voice,
+          call.reflection
+        );
+        return () => addReflectionAcknowledgment(response.acknowledgment);
+      }
+      case 'intent': {
+        const classification = await aiService.classifyIntent(call.text);
+        return () => {
+          if (classification.intent === 'wants_more_voices') {
+            runAi(moreVoicesCall());
+          } else {
+            submitReflection(call.text, { messageAlreadyAdded: true });
+          }
+        };
+      }
+    }
+  };
+
+  // Run an AI call. One quiet second attempt covers brief blips; if that fails too,
+  // the note above the text box appears with Retry. Nothing stands in for the reply.
+  const runAi = async (call: AiCall) => {
+    setAiFailure(null);
+    setLoading(false);
+    setLoading(true, AI_LOADING_TEXT[call.kind]);
+    try {
+      let apply: () => void;
+      try {
+        apply = await performAi(call);
+      } catch (firstError) {
+        // The user has already waited the full time limit; don't double it silently.
+        if (firstError instanceof AITimeoutError) throw firstError;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        apply = await performAi(call);
+      }
+      setLoading(false);
+      apply();
+    } catch (error) {
+      console.warn('AI call failed:', call.kind, error instanceof Error ? error.message : error);
+      const wordsSaved = await confirmWordsSaved();
+      setLoading(false);
+      setAiFailure({ call, wordsSaved });
+    }
+  };
+
   // Handle stage transitions - API calls
   useEffect(() => {
     if (state.stage === 'loading_clarify') {
-      fetchClarifyingQuestion();
+      runAi({ kind: 'clarify', userInput: state.userInput });
     } else if (state.stage === 'loading_voices') {
-      fetchWisdomPassages();
+      runAi({ kind: 'voices', userInput: state.userInput, clarification: state.clarification });
     } else if (state.stage === 'generating_acknowledgment') {
-      generateReflectionAcknowledgment();
+      const lastSelected = [...state.messages].reverse().find((m) => m.type === 'selected_voice');
+      const voice =
+        state.selectedVoice ?? (lastSelected?.type === 'selected_voice' ? lastSelected.voice : null);
+      if (voice) {
+        runAi({
+          kind: 'acknowledgment',
+          userInput: state.userInput,
+          voice,
+          reflection: state.clarification,
+        });
+      } else {
+        // Nothing to reflect on (an older saved conversation); let the user carry on.
+        setStage('reflection_acknowledged');
+      }
     }
   }, [state.stage]);
 
-  const fetchClarifyingQuestion = async () => {
-    setLoading(true, 'Thinking...');
-    try {
-      const response = await aiService.getClarifyingQuestion(state.userInput);
-      setLoading(false);
-      addClarifyingQuestion(response.acknowledgment, response.question);
-    } catch (error) {
-      setLoading(false);
-      setError('Failed to get response. Please try again.');
-      // Fallback
-      addClarifyingQuestion(
-        'That sounds meaningful.',
-        'What feeling comes up most strongly when you think about this?'
-      );
-    }
-  };
-
-  const fetchWisdomPassages = async () => {
-    setLoading(true, 'Finding wisdom...');
-    try {
-      const response = await aiService.getWisdomPassages(state.userInput, state.clarification);
-      setLoading(false);
-      setAvailableVoices(response.passages);
-      addShownThinkers(response.passages.map(p => p.thinker));  // Track what we showed
-      addVoicesIntro('Here are some voices that might speak to your situation:');
-      showVoiceCards(response.passages);
-    } catch (error) {
-      setLoading(false);
-      setError('Failed to find wisdom. Please try again.');
-    }
-  };
-
-  const generateReflectionAcknowledgment = async () => {
-    setLoading(true, 'Reflecting...');
-    try {
-      const response = await aiService.getReflectionAcknowledgment(
-        state.userInput,
-        state.selectedVoice!,
-        state.clarification
-      );
-      setLoading(false);
-      addReflectionAcknowledgment(response.acknowledgment);
-    } catch (error) {
-      setLoading(false);
-      addReflectionAcknowledgment("Thank you for sharing that reflection.\n\nWould you like to hear more voices on this?");
+  // The user typed something new while the note was showing: keep it, fold it into
+  // what the failed request was built from, and try again.
+  const handleSubmitAfterFailure = (text: string, call: AiCall) => {
+    addUserMessage(text);
+    const join = (before: string, addition: string) => (before ? `${before}\n\n${addition}` : addition);
+    switch (call.kind) {
+      case 'clarify': {
+        const userInput = join(call.userInput, text);
+        setUserInput(userInput);
+        runAi({ ...call, userInput });
+        break;
+      }
+      case 'voices': {
+        const clarification = join(call.clarification, text);
+        setClarification(clarification);
+        runAi({ ...call, clarification });
+        break;
+      }
+      case 'more_voices': {
+        const recent = [...stateRef.current.messages.filter(isTypedMessage).map((m) => (m as { text: string }).text), text];
+        runAi({ ...call, context: recent.slice(-3).join(' | ') });
+        break;
+      }
+      case 'acknowledgment': {
+        const reflection = join(call.reflection, text);
+        setClarification(reflection);
+        runAi({ ...call, reflection });
+        break;
+      }
+      case 'intent':
+        runAi({ kind: 'intent', text });
+        break;
     }
   };
 
@@ -304,10 +490,14 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   };
 
   const handleSubmit = async (text: string) => {
+    if (aiFailure) {
+      handleSubmitAfterFailure(text, aiFailure.call);
+      return;
+    }
     if (state.stage === 'awaiting_input') {
       submitUserInput(text);
       // Create initial journal entry for logged-in users
-      createInitialEntry(text);
+      initialEntryRef.current = createInitialEntry(text);
     } else if (state.stage === 'awaiting_response') {
       submitUserResponse(text);
     } else if (state.stage === 'showing_voices') {
@@ -323,21 +513,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
       addUserMessage(text);
 
       // Use AI to classify user intent
-      setLoading(true, 'Understanding...');
-      try {
-        const classification = await aiService.classifyIntent(text);
-        setLoading(false);
-
-        if (classification.intent === 'wants_more_voices') {
-          handleFetchMoreVoices();
-        } else {
-          submitReflection(text, { messageAlreadyAdded: true });
-        }
-      } catch (error) {
-        setLoading(false);
-        // Fallback: treat as continued reflection
-        submitReflection(text, { messageAlreadyAdded: true });
-      }
+      runAi({ kind: 'intent', text });
     }
   };
 
@@ -484,49 +660,11 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     await handleSave();
   };
 
-  // Build conversation context for fetching new voices
-  const buildConversationContext = (): string => {
-    // Extract key user messages and reflections from state.messages
-    const relevantMessages = state.messages
-      .filter(m => m.type === 'user_response' || m.type === 'user_input')
-      .map(m => (m as { text: string }).text);
-
-    if (state.selectedVoice) {
-      return `User has engaged with wisdom from ${state.selectedVoice.thinker}. Their reflections: ${relevantMessages.slice(-3).join(' | ')}`;
-    }
-    return relevantMessages.slice(-3).join(' | ');
-  };
-
   // Go back to showing the SAME set of voice cards (before reflection)
   const handleSeeAnotherFromSameSet = () => {
     if (state.availableVoices.length === 0) return;
     seeAnotherVoice();
     showVoiceCards(state.availableVoices);
-  };
-
-  // Fetch NEW voices with full context (after reflection)
-  const handleFetchMoreVoices = async () => {
-    // Collapse the current voice but keep it in chat history
-    prepareForMoreVoices();
-
-    // Fetch NEW voices with full context
-    setLoading(true, 'Finding more wisdom...');
-    try {
-      const context = buildConversationContext();
-      const response = await aiService.getWisdomPassages(
-        state.userInput,
-        state.clarification,
-        context,
-        state.shownThinkers  // Exclude previously shown thinkers
-      );
-      setLoading(false);
-      setAvailableVoices(response.passages);
-      addShownThinkers(response.passages.map(p => p.thinker));
-      showVoiceCards(response.passages);
-    } catch (error) {
-      setLoading(false);
-      setError('Failed to find more wisdom. Please try again.');
-    }
   };
 
   const handleNoneSelected = () => {
@@ -596,11 +734,21 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   };
 
   // Determine if input should be shown
-  const showInput = state.stage === 'awaiting_input' || state.stage === 'awaiting_response' || state.stage === 'showing_voices' || state.stage === 'voice_selected' || state.stage === 'reflection_acknowledged';
+  // After an AI failure the text box is always reachable, whatever stage the failure left us in.
+  const showInput = !!aiFailure || state.stage === 'awaiting_input' || state.stage === 'awaiting_response' || state.stage === 'showing_voices' || state.stage === 'voice_selected' || state.stage === 'reflection_acknowledged';
   const showPromptChips = state.stage === 'awaiting_input' && !isKeyboardVisible;
 
   // Get placeholder text based on stage
   const getPlaceholder = (): string => {
+    if (aiFailure?.call.kind === 'clarify') {
+      return 'Share what\'s on your mind...';
+    }
+    if (aiFailure?.call.kind === 'voices') {
+      return 'Share your thoughts...';
+    }
+    if (aiFailure?.call.kind === 'acknowledgment') {
+      return 'Add your reflections...';
+    }
     if (state.stage === 'awaiting_input') {
       return 'Share what\'s on your mind...';
     }
@@ -763,9 +911,18 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
           showPromptChips={showPromptChips}
           isSaving={isSaving}
           isSaved={state.isSaved}
-          bottomInset={showInput ? 80 : insets.bottom}
+          bottomInset={(showInput ? 80 : insets.bottom) + (aiFailure ? 52 : 0)}
+          hideSkeleton={!!aiFailure}
         />
       </View>
+
+      {/* AI failure note (Figma: sits just above the text box) */}
+      {aiFailure && (
+        <AiErrorNote
+          wordsSaved={aiFailure.wordsSaved}
+          onRetry={() => runAi(aiFailure.call)}
+        />
+      )}
 
       {/* Input */}
       {showInput && (
@@ -774,7 +931,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
             ref={chatInputRef}
             onSubmit={handleSubmit}
             placeholder={getPlaceholder()}
-            disabled={state.stage !== 'awaiting_input' && state.stage !== 'awaiting_response' && state.stage !== 'showing_voices' && state.stage !== 'voice_selected' && state.stage !== 'reflection_acknowledged'}
+            disabled={!showInput}
           />
         </View>
       )}
