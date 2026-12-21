@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -6,6 +6,7 @@ import {
   FlatList,
   Pressable,
   ActivityIndicator,
+  useWindowDimensions,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -29,6 +30,12 @@ import { getJournalEntries, deleteJournalEntry, getTraditionsPerDay, JournalEntr
 import SignupModal from '@/components/SignupModal';
 import { CalendarStrip, JournalEntryCard } from '@/components/journals';
 
+// Sizes used to keep a card's swipe-to-delete button clear of the floating
+// new chat button. They mirror the styles of the two buttons.
+const NEW_CHAT_BUTTON_SIZE = 48;
+const DELETE_BUTTON_SIZE = 48;
+const BUTTON_CLEARANCE = Spacing.sm;
+
 export default function JournalsScreen() {
   const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -38,6 +45,11 @@ export default function JournalsScreen() {
   const [calendarExpanded, setCalendarExpanded] = useState(false);
 
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const listRef = useRef<FlatList<JournalEntry>>(null);
+  const scrollOffset = useRef(0);
+  const listHeight = useRef(0);
+  const contentHeight = useRef(0);
   const fonts = Fonts;
 
   const loadEntries = async () => {
@@ -138,8 +150,31 @@ export default function JournalsScreen() {
     });
   };
 
+  // When a card is swiped open and its delete button would land on the
+  // floating new chat button, scroll the list up just enough to separate them.
+  const handleSwipeOpen = (card: View | null) => {
+    card?.measureInWindow((_x, y, _width, height) => {
+      // The delete button is centred on the card (the card has a bottom margin).
+      const deleteCenter = y + (height - Spacing.md) / 2;
+      const deleteTop = deleteCenter - DELETE_BUTTON_SIZE / 2;
+      const deleteBottom = deleteCenter + DELETE_BUTTON_SIZE / 2;
+      const newChatBottom = windowHeight - insets.bottom - Spacing.lg;
+      const newChatTop = newChatBottom - NEW_CHAT_BUTTON_SIZE;
+
+      if (deleteTop >= newChatBottom + BUTTON_CLEARANCE) return;
+      const needed = deleteBottom + BUTTON_CLEARANCE - newChatTop;
+      if (needed <= 0) return;
+
+      const maxOffset = Math.max(0, contentHeight.current - listHeight.current);
+      const target = Math.min(scrollOffset.current + needed, maxOffset);
+      if (target > scrollOffset.current) {
+        listRef.current?.scrollToOffset({ offset: target, animated: true });
+      }
+    });
+  };
+
   const renderEntry = ({ item }: { item: JournalEntry }) => (
-    <JournalEntryCard entry={item} onDelete={handleDeleteEntry} />
+    <JournalEntryCard entry={item} onDelete={handleDeleteEntry} onSwipeOpen={handleSwipeOpen} />
   );
 
   const renderEmptyState = () => {
@@ -298,6 +333,17 @@ export default function JournalsScreen() {
         </View>
       ) : filteredEntries.length > 0 ? (
         <FlatList
+          ref={listRef}
+          onScroll={(e) => {
+            scrollOffset.current = e.nativeEvent.contentOffset.y;
+          }}
+          scrollEventThrottle={16}
+          onLayout={(e) => {
+            listHeight.current = e.nativeEvent.layout.height;
+          }}
+          onContentSizeChange={(_w, h) => {
+            contentHeight.current = h;
+          }}
           data={filteredEntries}
           renderItem={renderEntry}
           keyExtractor={(item) => item.id}
