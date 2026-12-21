@@ -12,6 +12,8 @@ Current: **Sprint 2d — Journal UX & Features**
 - [ ] Data export feature
 - [ ] Multiple cards display on My Journals page — rethink layout
 - [ ] Test password reset end to end from a TestFlight build (needs `pania://reset-password` in Supabase redirect URLs)
+- [ ] Fix: send button taps ignored when a physical keyboard is attached (bug)
+- [ ] Fix: after continuing an entry from My Journals, a message can go to an older hidden copy of the chat (bug)
 
 ## Backlog
 
@@ -80,3 +82,4 @@ Current: **Sprint 2d — Journal UX & Features**
 - [x] Fix: text input appears twice when a physical keyboard is attached (bug) (2026-12-21)
 - [x] Timestamps on all entries (2026-12-21)
 - [x] Add a "Forgot password" screen and in-app "Set new password" sheet (2026-12-21)
+- [x] Show an honest "Pania couldn't respond" note with Retry when the AI fails, instead of canned replies (2026-12-21)
