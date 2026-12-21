@@ -13,6 +13,9 @@ Current: **Sprint 2d — Journal UX & Features**
 - [ ] Multiple cards display on My Journals page — rethink layout
 - [ ] Test password reset end to end from a TestFlight build (needs `pania://reset-password` in Supabase redirect URLs)
 - [ ] Ship a TestFlight build with the physical-keyboard send button fix (not in build 4)
+- [ ] Rethink the conversation after "None of these speak to me" (build 4 feedback: it asks what you want, then shows very similar cards regardless of the answer)
+- [ ] Redesign the "None of these speak to me" state (build 4 feedback: large empty gap between the box and the reply below it)
+- [ ] Decide on a dedicated email sender (Resend) for sign-up and password reset emails before inviting outside testers
 
 ### Sprint 2e: Landing Page Redesign
 - [ ] Confirm the departures from Figma (shortened Merton quote, three card tints, Terms/Privacy links, phone layout)
