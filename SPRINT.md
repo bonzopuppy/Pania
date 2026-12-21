@@ -10,7 +10,6 @@ Current: **Sprint 2d — Journal UX & Features**
 - [ ] Conversational follow-up after voice selection
 - [ ] Privacy Pledge page (Day One-style, plain language)
 - [ ] Data export feature
-- [ ] Timestamps on all entries
 - [ ] Multiple cards display on My Journals page — rethink layout
 - [ ] Add a "Forgot password" screen (reset plumbing exists, no UI offers it)
 
@@ -79,3 +78,4 @@ Current: **Sprint 2d — Journal UX & Features**
 - [x] Fix: delete button overlaps the "+" button on the last journal entry (bug) (2026-12-21)
 - [x] Add `.env` to `.gitignore` (2026-12-21)
 - [x] Fix: text input appears twice when a physical keyboard is attached (bug) (2026-12-21)
+- [x] Timestamps on all entries (2026-12-21)
