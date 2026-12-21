@@ -40,6 +40,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     addClarifyingQuestion,
     submitUserResponse,
     submitReflection,
+    addUserMessage,
     addReflectionAcknowledgment,
     addVoicesIntro,
     showVoiceCards,
@@ -194,11 +195,13 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   useEffect(() => {
     if (!state.journalEntryId) return;
 
-    // Only save in stable states (not during API calls/loading)
+    // Save in stable states, plus while the reply to a follow-up is being written:
+    // the user's follow-up must not depend on the AI reply arriving to be stored.
     const savableStages: ChatStage[] = [
       'awaiting_response',
       'showing_voices',
       'voice_selected',
+      'generating_acknowledgment',
       'reflection_acknowledged',
     ];
     if (!savableStages.includes(state.stage)) return;
@@ -222,7 +225,11 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
           updates.reflectionQuestion = state.selectedVoice.reflectionQuestion;
         }
 
-        await updateJournalEntry(state.journalEntryId!, updates);
+        const { error } = await updateJournalEntry(state.journalEntryId!, updates);
+        if (error) {
+          console.error('Failed to auto-save conversation:', error);
+          return;
+        }
         console.log('Auto-saved conversation:', state.journalEntryId, 'stage:', state.stage);
       } catch (error) {
         console.error('Failed to auto-save conversation:', error);
@@ -311,6 +318,10 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
       // User is adding their reflections after selecting a voice
       submitReflection(text);
     } else if (state.stage === 'reflection_acknowledged') {
+      // Keep what the user wrote straight away, so it is shown and saved whatever
+      // the AI decides it means (previously a "more voices" message was dropped).
+      addUserMessage(text);
+
       // Use AI to classify user intent
       setLoading(true, 'Understanding...');
       try {
@@ -320,12 +331,12 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
         if (classification.intent === 'wants_more_voices') {
           handleFetchMoreVoices();
         } else {
-          submitReflection(text);
+          submitReflection(text, { messageAlreadyAdded: true });
         }
       } catch (error) {
         setLoading(false);
         // Fallback: treat as continued reflection
-        submitReflection(text);
+        submitReflection(text, { messageAlreadyAdded: true });
       }
     }
   };
@@ -346,14 +357,11 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     // Auto-save for logged-in users
     setIsSaving(true);
     try {
-      // Build conversation data with the selected voice
-      const conversationData = getConversationData();
-      // Ensure the voice is marked as selected in the data
-      conversationData.selectedVoice = voice;
-      conversationData.isComplete = true;
-
       if (state.journalEntryId) {
-        // Update existing entry
+        // Update existing entry with the chosen voice only. The conversation itself is
+        // written by the auto-save effect once the selection has rendered; sending the
+        // snapshot we hold here (taken before the selection) could arrive late and
+        // overwrite newer messages.
         const { error } = await updateJournalEntry(state.journalEntryId, {
           tradition: voice.tradition,
           thinker: voice.thinker,
@@ -361,13 +369,17 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
           source: voice.source,
           context: voice.context,
           reflectionQuestion: voice.reflectionQuestion,
-          conversationData,
         });
         if (!error) {
           setSaved(true);
         }
       } else {
         // Create new entry (fallback, shouldn't normally happen)
+        // Build conversation data with the selected voice
+        const conversationData = getConversationData();
+        // Ensure the voice is marked as selected in the data
+        conversationData.selectedVoice = voice;
+        conversationData.isComplete = true;
         const params: CreateJournalEntryParams = {
           userInput: state.userInput,
           clarification: state.clarification,

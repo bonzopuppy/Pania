@@ -29,8 +29,6 @@ export async function signUp(email: string, password: string): Promise<{ user: A
       return { user: null, error };
     }
 
-    console.log('Signup response:', { user: data.user, session: data.session });
-
     if (data.user && data.session) {
       // Store user ID locally
       await setUserId(data.user.id);
@@ -153,7 +151,6 @@ export async function debugSessionState(): Promise<void> {
   console.log('Session exists:', session ? 'YES' : 'NO');
   if (session) {
     console.log('  User ID:', session.user.id);
-    console.log('  Email:', session.user.email);
     console.log('  Expires:', new Date(session.expires_at! * 1000).toISOString());
   }
 
