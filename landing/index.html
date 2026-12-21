@@ -941,6 +941,19 @@
           .then(function () { comingSoon.classList.add('is-seen'); });
       }
 
+      // Everything on the left side visible at once, as the side-by-side layout needs.
+      function showAll() {
+        root.classList.add('is-logo', 'is-in');
+        Array.prototype.forEach.call(phrases, function (ph) { ph.classList.add('on'); });
+        Array.prototype.forEach.call(document.querySelectorAll('[data-reveal]'), function (el) { el.classList.add('is-seen'); });
+      }
+
+      // A window that starts narrow and is widened must not keep text hidden
+      // that was still waiting for a scroll in the stacked layout.
+      function onLayoutChange() { if (!stacked.matches) showAll(); }
+      if (stacked.addEventListener) stacked.addEventListener('change', onLayoutChange);
+      else if (stacked.addListener) stacked.addListener(onLayoutChange);
+
       function run() {
         void root.offsetHeight;
         root.classList.add('is-ready');
