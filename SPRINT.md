@@ -17,6 +17,11 @@ Current: **Sprint 2d — Journal UX & Features**
 - [ ] Fix: delete button overlaps the "+" button on the last journal entry (bug)
 - [ ] Fix: text input appears twice when a physical keyboard is attached (bug)
 
+### Sprint 2e: Landing Page Redesign
+- [ ] Confirm the departures from Figma (shortened Merton quote, three card tints, Terms/Privacy links, phone layout)
+- [ ] Check the new page on a real phone (no Vercel preview appeared on the pull request)
+- [ ] Merge the landing page redesign so it goes live on pania.world
+
 ## Backlog
 
 ### Sprint 3: Monetization
@@ -78,3 +83,8 @@ Current: **Sprint 2d — Journal UX & Features**
 
 ### Sprint 2d: Journal UX & Features
 - [x] Delete individual journal entries from the UI (2026-12-21)
+
+### Sprint 2e: Landing Page Redesign
+- [x] Record the Figma design source in project guidelines (2026-12-21)
+- [x] Rebuild the landing page from the Layout 3 Figma design (2026-12-21)
+- [x] Add motion: self-typing conversation, logo opening and scroll fades on phones (2026-12-21)
