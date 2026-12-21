@@ -3,6 +3,8 @@ import { corsHeaders } from '../_shared/cors.ts';
 
 const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
 
+const DEFAULT_MODEL = 'claude-sonnet-5-5';
+
 Deno.serve(async (req) => {
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
@@ -34,7 +36,7 @@ Deno.serve(async (req) => {
     }
 
     // Parse the request body
-    const { system, messages, model, max_tokens } = await req.json();
+    const { system, messages, model, max_tokens, stream } = await req.json();
 
     if (!system || !messages) {
       return new Response(
@@ -52,6 +54,24 @@ Deno.serve(async (req) => {
       );
     }
 
+    const resolvedModel = model || DEFAULT_MODEL;
+    const anthropicBody: Record<string, unknown> = {
+      model: resolvedModel,
+      max_tokens: max_tokens || 1024,
+      system,
+      messages,
+    };
+    if (resolvedModel === DEFAULT_MODEL) {
+      // Sonnet 5.5 thinks before answering by default, which adds latency and
+      // counts toward max_tokens. These are short chat replies, so use the
+      // lowest thinking setting and a moderate effort level.
+      anthropicBody.thinking = { type: 'between_tools' };
+      anthropicBody.output_config = { effort: 'medium' };
+    }
+    if (stream) {
+      anthropicBody.stream = true;
+    }
+
     const anthropicResponse = await fetch(ANTHROPIC_API_URL, {
       method: 'POST',
       headers: {
@@ -59,12 +79,7 @@ Deno.serve(async (req) => {
         'x-api-key': anthropicKey,
         'anthropic-version': '2023-06-01',
       },
-      body: JSON.stringify({
-        model: model || 'claude-sonnet-4-20250514',
-        max_tokens: max_tokens || 1024,
-        system,
-        messages,
-      }),
+      body: JSON.stringify(anthropicBody),
     });
 
     if (!anthropicResponse.ok) {
@@ -74,6 +89,18 @@ Deno.serve(async (req) => {
         JSON.stringify({ error: `AI service error: ${anthropicResponse.status}` }),
         { status: anthropicResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
+    }
+
+    // Streaming: pipe Anthropic's SSE response directly to client
+    if (stream) {
+      return new Response(anthropicResponse.body, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+        },
+      });
     }
 
     const data = await anthropicResponse.json();
