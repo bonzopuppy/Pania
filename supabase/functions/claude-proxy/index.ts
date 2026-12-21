@@ -3,6 +3,8 @@ import { corsHeaders } from '../_shared/cors.ts';
 
 const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
 
+const DEFAULT_MODEL = 'claude-sonnet-5-5';
+
 Deno.serve(async (req) => {
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
@@ -52,12 +54,20 @@ Deno.serve(async (req) => {
       );
     }
 
+    const resolvedModel = model || DEFAULT_MODEL;
     const anthropicBody: Record<string, unknown> = {
-      model: model || 'claude-sonnet-4-20250514',
+      model: resolvedModel,
       max_tokens: max_tokens || 1024,
       system,
       messages,
     };
+    if (resolvedModel === DEFAULT_MODEL) {
+      // Sonnet 5.5 thinks before answering by default, which adds latency and
+      // counts toward max_tokens. These are short chat replies, so use the
+      // lowest thinking setting and a moderate effort level.
+      anthropicBody.thinking = { type: 'between_tools' };
+      anthropicBody.output_config = { effort: 'medium' };
+    }
     if (stream) {
       anthropicBody.stream = true;
     }

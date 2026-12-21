@@ -104,6 +104,11 @@ Classify the user's response into ONE of these categories:
 Respond in JSON only — no markdown, no explanation:
 {"intent": "wants_more_voices", "confidence": 0.95}`;
 
+// Default model for wisdom, clarifying questions and reflections.
+// Sonnet 5.5 does not accept assistant prefill, so those calls rely on the
+// "Respond in JSON only" prompts plus parseJSON.
+const DEFAULT_MODEL = 'claude-sonnet-5-5';
+
 class AIService {
   private cachedEmail: string | null = null;
 
@@ -132,7 +137,7 @@ class AIService {
       body: {
         system: systemPrompt,
         messages,
-        model: options?.model || 'claude-sonnet-4-20250514',
+        model: options?.model || DEFAULT_MODEL,
         max_tokens: options?.max_tokens || 1024,
       },
     });
@@ -145,7 +150,11 @@ class AIService {
       throw new Error(`AI service error: ${data.error}`);
     }
 
-    const text = data.content[0].text;
+    // Newer models can return non-text blocks first, so find the text block by type
+    const text: string = (data.content ?? [])
+      .filter((block: { type: string }) => block.type === 'text')
+      .map((block: { text: string }) => block.text)
+      .join('');
     // When using prefill, prepend it to the response to get the complete output
     return options?.prefill ? options.prefill + text : text;
   }
@@ -166,7 +175,7 @@ class AIService {
       body: {
         system: systemPrompt,
         messages,
-        model: options?.model || 'claude-sonnet-4-20250514',
+        model: options?.model || DEFAULT_MODEL,
         max_tokens: options?.max_tokens || 1024,
         stream: true,
       },
@@ -231,7 +240,7 @@ class AIService {
     const response = await this.callClaudeStreaming(
       CLARIFY_SYSTEM_PROMPT,
       `The user shared: "${safeInput}"`,
-      { max_tokens: 256, prefill: '{' }
+      { max_tokens: 1024 }
     );
 
     try {
@@ -267,7 +276,8 @@ Please surface 4 NEW passages from different traditions that speak to this situa
     const response = await this.callClaudeStreaming(
       WISDOM_SYSTEM_PROMPT,
       userMessage,
-      { prefill: '{' }
+      // Four passages plus any model thinking; a truncated reply fails to parse
+      { max_tokens: 4096 }
     );
 
     try {
@@ -307,8 +317,7 @@ Respond in JSON only — no markdown, no explanation:
 {"acknowledgment": "your response with two paragraphs separated by \\n\\n"}`;
 
     const response = await this.callClaudeStreaming(systemPrompt, safeReflection, {
-      max_tokens: 512,
-      prefill: '{',
+      max_tokens: 2048,
     });
 
     try {
