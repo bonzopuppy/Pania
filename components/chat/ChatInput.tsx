@@ -1,4 +1,4 @@
-import React, { useState, useRef, useImperativeHandle, forwardRef, useEffect } from 'react';
+import React, { useState, useRef, useImperativeHandle, forwardRef, useEffect, useId } from 'react';
 import {
   View,
   TextInput,
@@ -13,8 +13,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors, Fonts, Typography, Spacing, BorderRadius } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import SendIcon from '@/assets/images/icons/send.svg';
-
-const INPUT_ACCESSORY_ID = 'chat-input-accessory';
 
 // With a hardware keyboard attached, iOS still reports a "keyboard" when the
 // input is focused, but only the accessory bar is actually on screen (the keys
@@ -50,6 +48,10 @@ const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatInput({
   autoFocus = false,
 }, ref) {
   const [text, setTextState] = useState('');
+  // Each chat screen gets its own keyboard bar. Several chat screens can be
+  // open at once (one per entry reopened from My Journals), and a shared ID
+  // let one screen's input end up with another screen's bar.
+  const inputAccessoryId = `chat-input-accessory-${useId()}`;
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const mainInputRef = useRef<TextInput>(null);
   const accessoryInputRef = useRef<TextInput>(null);
@@ -140,7 +142,8 @@ const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatInput({
   };
 
   const isSubmitDisabled = !text.trim() || disabled;
-  const useAccessory = Platform.OS === 'ios' && !hasHardwareKeyboard;
+  const useAccessory = Platform.OS === 'ios';
+  const showAccessoryInput = useAccessory && !hasHardwareKeyboard;
   const restoredBottomInset =
     Platform.OS === 'ios' && hasHardwareKeyboard && isKeyboardAnnounced ? insets.bottom : 0;
 
@@ -165,7 +168,7 @@ const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatInput({
         multiline
         cursorColor={FigmaColors.inputText}
         selectionColor={FigmaColors.inputPlaceholder}
-        inputAccessoryViewID={useAccessory ? INPUT_ACCESSORY_ID : undefined}
+        inputAccessoryViewID={useAccessory ? inputAccessoryId : undefined}
       />
       <Pressable
         onPress={handleSubmit}
@@ -189,17 +192,23 @@ const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatInput({
         {renderInput(mainInputRef)}
       </View>
 
-      {/* iOS Keyboard Accessory (on-screen keyboard only) */}
+      {/* iOS Keyboard Accessory. Its copy of the input is for the on-screen
+          keyboard only. With a hardware keyboard the bar stays mounted but
+          empty: iOS keeps the bar it was given when the input took focus, and
+          removing it from here left an invisible bar sitting on top of the
+          in-page input, swallowing taps on the send button. */}
       {useAccessory && (
-        <InputAccessoryView nativeID={INPUT_ACCESSORY_ID}>
-          <View
-            style={styles.accessoryContainer}
-            onLayout={(event) => {
-              accessoryHeightRef.current = event.nativeEvent.layout.height;
-            }}
-          >
-            {renderInput(accessoryInputRef)}
-          </View>
+        <InputAccessoryView nativeID={inputAccessoryId}>
+          {showAccessoryInput && (
+            <View
+              style={styles.accessoryContainer}
+              onLayout={(event) => {
+                accessoryHeightRef.current = event.nativeEvent.layout.height;
+              }}
+            >
+              {renderInput(accessoryInputRef)}
+            </View>
+          )}
         </InputAccessoryView>
       )}
     </>
