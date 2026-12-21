@@ -26,6 +26,8 @@ interface ChatMessageListProps {
   isSaving?: boolean;
   isSaved?: boolean;
   bottomInset?: number;
+  /** True when the voice cards could not be loaded: the grey placeholders must go. */
+  hideSkeleton?: boolean;
 }
 
 export default function ChatMessageList({
@@ -42,6 +44,7 @@ export default function ChatMessageList({
   isSaving = false,
   isSaved = false,
   bottomInset = 0,
+  hideSkeleton = false,
 }: ChatMessageListProps) {
   const fonts = Fonts;
   const scrollViewRef = useRef<ScrollView>(null);
@@ -149,7 +152,7 @@ export default function ChatMessageList({
       automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
     >
       {messages.map((message, index) => renderMessage(message, index))}
-      {stage === 'loading_voices' && (
+      {stage === 'loading_voices' && !hideSkeleton && (
         <VoiceCardsRow skeleton />
       )}
     </ScrollView>

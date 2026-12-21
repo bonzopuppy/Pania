@@ -7,15 +7,13 @@ Current: **Sprint 2d — Journal UX & Features**
 ## In Progress
 
 ### Sprint 2d: Journal UX & Features
-- [ ] Fix: follow-ups to initial voice card not being saved (bug)
 - [ ] Conversational follow-up after voice selection
 - [ ] Privacy Pledge page (Day One-style, plain language)
 - [ ] Data export feature
-- [ ] Timestamps on all entries
 - [ ] Multiple cards display on My Journals page — rethink layout
-- [ ] Add a "Forgot password" screen (reset plumbing exists, no UI offers it)
-- [ ] Fix: delete button overlaps the "+" button on the last journal entry (bug)
-- [ ] Fix: text input appears twice when a physical keyboard is attached (bug)
+- [ ] Test password reset end to end from a TestFlight build (needs `pania://reset-password` in Supabase redirect URLs)
+- [ ] Fix: send button taps ignored when a physical keyboard is attached (bug)
+- [ ] Fix: after continuing an entry from My Journals, a message can go to an older hidden copy of the chat (bug)
 
 ### Sprint 2e: Landing Page Redesign
 - [ ] Confirm the departures from Figma (shortened Merton quote, three card tints, Terms/Privacy links, phone layout)
@@ -83,6 +81,13 @@ Current: **Sprint 2d — Journal UX & Features**
 
 ### Sprint 2d: Journal UX & Features
 - [x] Delete individual journal entries from the UI (2026-12-21)
+- [x] Fix: follow-ups to initial voice card not being saved (bug) (2026-12-21)
+- [x] Fix: delete button overlaps the "+" button on the last journal entry (bug) (2026-12-21)
+- [x] Add `.env` to `.gitignore` (2026-12-21)
+- [x] Fix: text input appears twice when a physical keyboard is attached (bug) (2026-12-21)
+- [x] Timestamps on all entries (2026-12-21)
+- [x] Add a "Forgot password" screen and in-app "Set new password" sheet (2026-12-21)
+- [x] Show an honest "Pania couldn't respond" note with Retry when the AI fails, instead of canned replies (2026-12-21)
 
 ### Sprint 2e: Landing Page Redesign
 - [x] Record the Figma design source in project guidelines (2026-12-21)

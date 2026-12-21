@@ -84,6 +84,7 @@ export default function RootLayout() {
         <Stack.Screen name="index" options={{ headerShown: false, animation: 'none' }} />
         <Stack.Screen name="welcome" options={{ headerShown: false, animation: 'fade', animationDuration: 400 }} />
         <Stack.Screen name="signin" options={{ headerShown: false, animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="reset-password" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="signup-email" options={{ headerShown: false, animation: 'slide_from_bottom' }} />
         <Stack.Screen name="terms-of-service" options={{ headerShown: false, animation: 'slide_from_bottom' }} />
         <Stack.Screen name="onboarding-name" options={{ headerShown: false }} />

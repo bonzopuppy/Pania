@@ -3,6 +3,7 @@ import { setUserId, clearUserId, getUserName, getUserId, setUserName, setOnboard
 import { deleteEncryptionKey } from './encryption';
 import * as WebBrowser from 'expo-web-browser';
 import { makeRedirectUri } from 'expo-auth-session';
+import * as Linking from 'expo-linking';
 
 // Initialize WebBrowser for OAuth flows
 WebBrowser.maybeCompleteAuthSession();
@@ -28,8 +29,6 @@ export async function signUp(email: string, password: string): Promise<{ user: A
       console.error('Signup error:', error);
       return { user: null, error };
     }
-
-    console.log('Signup response:', { user: data.user, session: data.session });
 
     if (data.user && data.session) {
       // Store user ID locally
@@ -153,7 +152,6 @@ export async function debugSessionState(): Promise<void> {
   console.log('Session exists:', session ? 'YES' : 'NO');
   if (session) {
     console.log('  User ID:', session.user.id);
-    console.log('  Email:', session.user.email);
     console.log('  Expires:', new Date(session.expires_at! * 1000).toISOString());
   }
 
@@ -170,11 +168,23 @@ export async function debugSessionState(): Promise<void> {
 }
 
 /**
+ * Where the link in the reset email sends the person: the app's
+ * "set a new password" screen. In a real build this is pania://reset-password.
+ * It must be in the Supabase project's allowed redirect URLs, otherwise
+ * Supabase falls back to the project's Site URL.
+ */
+export function getPasswordResetRedirectUrl(): string {
+  return Linking.createURL('reset-password');
+}
+
+/**
  * Send password reset email
  */
 export async function resetPassword(email: string): Promise<{ error: Error | null }> {
   try {
-    const { error } = await supabase.auth.resetPasswordForEmail(email);
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: getPasswordResetRedirectUrl(),
+    });
 
     if (error) {
       return { error };
@@ -183,6 +193,68 @@ export async function resetPassword(email: string): Promise<{ error: Error | nul
     return { error: null };
   } catch (error) {
     return { error: error as Error };
+  }
+}
+
+export type PasswordResetResult =
+  | { status: 'success'; user: AuthUser }
+  | { status: 'expired' }
+  | { status: 'error'; error: Error };
+
+/**
+ * Finish a password reset: use the tokens from the emailed link to sign the
+ * person in, then save their new password. They stay signed in on success.
+ */
+export async function completePasswordReset(
+  accessToken: string,
+  refreshToken: string,
+  newPassword: string
+): Promise<PasswordResetResult> {
+  try {
+    const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
+
+    if (sessionError || !sessionData.user) {
+      // The link's tokens are no longer accepted (expired or already used)
+      return { status: 'expired' };
+    }
+
+    const { data, error } = await supabase.auth.updateUser({ password: newPassword });
+
+    if (error || !data.user) {
+      return { status: 'error', error: error || new Error('Could not update password') };
+    }
+
+    await setUserId(data.user.id);
+
+    // Fetch and sync user's name from profile, as sign-in does
+    const { name } = await fetchUserProfile(data.user.id);
+    if (name) {
+      await setUserName(name);
+      await setOnboarded();
+    }
+
+    return { status: 'success', user: { id: data.user.id, email: data.user.email } };
+  } catch (error) {
+    return { status: 'error', error: error as Error };
+  }
+}
+
+/**
+ * Abandon a password reset: drop any session the reset link started,
+ * so leaving the sheet never leaves the person half signed in.
+ */
+export async function cancelPasswordReset(): Promise<void> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session) {
+      await supabase.auth.signOut({ scope: 'local' });
+    }
+    await clearUserId();
+  } catch (error) {
+    console.error('Failed to cancel password reset:', error);
   }
 }
 

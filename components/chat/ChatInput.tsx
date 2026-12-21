@@ -7,12 +7,20 @@ import {
   Platform,
   InputAccessoryView,
   Keyboard,
+  Dimensions,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors, Fonts, Typography, Spacing, BorderRadius } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import SendIcon from '@/assets/images/icons/send.svg';
 
 const INPUT_ACCESSORY_ID = 'chat-input-accessory';
+
+// With a hardware keyboard attached, iOS still reports a "keyboard" when the
+// input is focused, but only the accessory bar is actually on screen (the keys
+// themselves sit below the bottom edge). Any real on-screen keyboard shows far
+// more than this margin on top of the bar.
+const SOFTWARE_KEYBOARD_MIN_EXTRA_HEIGHT = 100;
 
 // Figma design colors
 const FigmaColors = {
@@ -46,14 +54,48 @@ const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatInput({
   const mainInputRef = useRef<TextInput>(null);
   const accessoryInputRef = useRef<TextInput>(null);
   const pendingFocusRef = useRef(false);
+  // True once we have seen that there is no on-screen keyboard (a hardware
+  // keyboard is attached). The accessory copy of the input is only meant to
+  // ride on top of the on-screen keyboard, so without one we drop it and keep
+  // the single in-page input. Otherwise both copies show at once.
+  const [hasHardwareKeyboard, setHasHardwareKeyboard] = useState(false);
+  const hasHardwareKeyboardRef = useRef(false);
+  const accessoryHeightRef = useRef(0);
+  // The chat screen removes its bottom safe-area padding whenever iOS announces
+  // a keyboard, which it also does (with no visible keyboard) when a hardware
+  // keyboard is attached. We add that padding back here in that case so the
+  // input stays where it rests instead of dropping to the screen edge.
+  const [isKeyboardAnnounced, setIsKeyboardAnnounced] = useState(false);
+  const insets = useSafeAreaInsets();
   const colorScheme = useColorScheme() ?? 'light';
   const colors = Colors[colorScheme];
   const fonts = Fonts;
 
   // Track keyboard visibility
   useEffect(() => {
+    // Decide as early as possible (before the keyboard animates in) whether an
+    // on-screen keyboard is actually coming up, or just the accessory bar.
+    const willShowSub = Keyboard.addListener('keyboardWillShow', (event) => {
+      if (Platform.OS !== 'ios') return;
+      // Measure what is really on screen: the reported height can include a
+      // full keyboard that is parked off the bottom of the screen.
+      const visibleHeight = Dimensions.get('screen').height - event.endCoordinates.screenY;
+      const extraHeight = visibleHeight - accessoryHeightRef.current;
+      const isHardware = extraHeight < SOFTWARE_KEYBOARD_MIN_EXTRA_HEIGHT;
+      hasHardwareKeyboardRef.current = isHardware;
+      setHasHardwareKeyboard(isHardware);
+      setIsKeyboardAnnounced(true);
+    });
+    const willHideSub = Keyboard.addListener('keyboardWillHide', () => {
+      setIsKeyboardAnnounced(false);
+    });
     const showSub = Keyboard.addListener('keyboardDidShow', () => {
       setIsKeyboardVisible(true);
+      if (hasHardwareKeyboardRef.current) {
+        // No accessory input to hand focus to; the in-page input keeps it.
+        pendingFocusRef.current = false;
+        return;
+      }
       // If we have a pending focus request, focus the accessory input now
       if (pendingFocusRef.current && Platform.OS === 'ios') {
         setTimeout(() => {
@@ -67,6 +109,8 @@ const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatInput({
     });
 
     return () => {
+      willShowSub.remove();
+      willHideSub.remove();
       showSub.remove();
       hideSub.remove();
     };
@@ -96,6 +140,9 @@ const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatInput({
   };
 
   const isSubmitDisabled = !text.trim() || disabled;
+  const useAccessory = Platform.OS === 'ios' && !hasHardwareKeyboard;
+  const restoredBottomInset =
+    Platform.OS === 'ios' && hasHardwareKeyboard && isKeyboardAnnounced ? insets.bottom : 0;
 
   const renderInput = (inputRefToUse: React.RefObject<TextInput>) => (
     <View style={styles.inputWrapper}>
@@ -118,7 +165,7 @@ const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatInput({
         multiline
         cursorColor={FigmaColors.inputText}
         selectionColor={FigmaColors.inputPlaceholder}
-        inputAccessoryViewID={Platform.OS === 'ios' ? INPUT_ACCESSORY_ID : undefined}
+        inputAccessoryViewID={useAccessory ? INPUT_ACCESSORY_ID : undefined}
       />
       <Pressable
         onPress={handleSubmit}
@@ -138,12 +185,19 @@ const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatInput({
 
   return (
     <>
-      <View style={styles.container}>{renderInput(mainInputRef)}</View>
+      <View style={[styles.container, { paddingBottom: Spacing.sm + restoredBottomInset }]}>
+        {renderInput(mainInputRef)}
+      </View>
 
-      {/* iOS Keyboard Accessory */}
-      {Platform.OS === 'ios' && (
+      {/* iOS Keyboard Accessory (on-screen keyboard only) */}
+      {useAccessory && (
         <InputAccessoryView nativeID={INPUT_ACCESSORY_ID}>
-          <View style={styles.accessoryContainer}>
+          <View
+            style={styles.accessoryContainer}
+            onLayout={(event) => {
+              accessoryHeightRef.current = event.nativeEvent.layout.height;
+            }}
+          >
             {renderInput(accessoryInputRef)}
           </View>
         </InputAccessoryView>
