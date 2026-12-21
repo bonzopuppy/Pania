@@ -11,7 +11,7 @@ Current: **Sprint 2d — Journal UX & Features**
 - [ ] Privacy Pledge page (Day One-style, plain language)
 - [ ] Data export feature
 - [ ] Multiple cards display on My Journals page — rethink layout
-- [ ] Add a "Forgot password" screen (reset plumbing exists, no UI offers it)
+- [ ] Test password reset end to end from a TestFlight build (needs `pania://reset-password` in Supabase redirect URLs)
 
 ## Backlog
 
@@ -79,3 +79,4 @@ Current: **Sprint 2d — Journal UX & Features**
 - [x] Add `.env` to `.gitignore` (2026-12-21)
 - [x] Fix: text input appears twice when a physical keyboard is attached (bug) (2026-12-21)
 - [x] Timestamps on all entries (2026-12-21)
+- [x] Add a "Forgot password" screen and in-app "Set new password" sheet (2026-12-21)
