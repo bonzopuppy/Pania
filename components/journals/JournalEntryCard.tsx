@@ -20,6 +20,15 @@ const CardColors = {
   backgroundInput: '#FFFDFA',
 };
 
+// "9:41 AM" in the device's local time
+function formatEntryTime(dateString: string): string {
+  const date = new Date(dateString);
+  if (isNaN(date.getTime())) return '';
+  const hours = date.getHours();
+  const minutes = date.getMinutes().toString().padStart(2, '0');
+  return `${hours % 12 || 12}:${minutes} ${hours < 12 ? 'AM' : 'PM'}`;
+}
+
 interface JournalEntryCardProps {
   entry: JournalEntry;
   onPress?: (entry: JournalEntry) => void;
@@ -87,6 +96,14 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
     }
   };
 
+  // Creation time shown above the card, outside the swipeable area, so the
+  // card and its delete button keep their own size and position.
+  const timeLabel = (
+    <Text style={[styles.timeLabel, { color: CardColors.text, fontFamily: fonts?.sansMedium }]}>
+      {formatEntryTime(entry.created_at)}
+    </Text>
+  );
+
   const deleteModal = (
     <Modal
       visible={showDeleteModal}
@@ -148,6 +165,8 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
   // Incomplete entry card (no voice selected)
   if (!isComplete) {
     return (
+      <View>
+      {timeLabel}
       <View ref={cardRef} collapsable={false}>
       <Swipeable
         ref={swipeableRef}
@@ -221,12 +240,15 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
       </Pressable>
       </Swipeable>
       </View>
+      </View>
     );
   }
 
   // Complete entry card (with voice selected)
   return (
-    <View ref={cardRef} collapsable={false}>
+    <View>
+      {timeLabel}
+      <View ref={cardRef} collapsable={false}>
     <Swipeable
       ref={swipeableRef}
       renderRightActions={onDelete ? renderRightActions : undefined}
@@ -323,10 +345,18 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
     </Pressable>
     </Swipeable>
     </View>
+      </View>
   );
 }
 
 const styles = StyleSheet.create({
+  timeLabel: {
+    fontSize: 12,
+    lineHeight: 15,
+    opacity: 0.6,
+    marginLeft: Spacing.sm,
+    marginBottom: 6,
+  },
   cardContainer: {
     borderRadius: 24,
     overflow: 'hidden',
