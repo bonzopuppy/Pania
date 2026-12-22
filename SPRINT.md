@@ -1,5 +1,7 @@
 # Pania Sprint Tracker
 
+> **Frozen as of 2026-12-22.** This file is history only. Work is now tracked in Linear, in the Pania workspace: https://linear.app/pania
+
 Current: **Sprint 2d — Journal UX & Features**
 
 ---

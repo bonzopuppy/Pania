@@ -2,6 +2,8 @@
 
 ## Direction: The Companion
 
+Each stage below is a project in Linear (Pania workspace, https://linear.app/pania), where its open work is tracked.
+
 Set by David on 2026-12-21. Pania grows from a journal that surfaces wisdom into a spiritual companion: an AI that remembers, takes initiative, and follows through over time, instead of only answering the last message.
 
 **The principle (see CLAUDE.md):** One presence, humble, a counselor but never a guru, always pointing beyond itself.

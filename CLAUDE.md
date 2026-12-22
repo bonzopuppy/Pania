@@ -13,25 +13,14 @@ Set by David on 2026-12-21. This governs every product, design, and AI-behavior 
 
 If a feature, prompt, or piece of copy conflicts with this, the principle wins. Raise the conflict with David; do not work around it.
 
-## Sprint Document Maintenance
+## Work Tracking
 
-**File:** `SPRINT.md` (project root)
+Work is tracked in Linear, in the **Pania** workspace (https://linear.app/pania), as of 2026-12-22.
 
-This project uses a sprint document to track tasks. A dashboard aggregates these across all projects, so consistent formatting matters.
-
-### Format
-- Section headers must contain "In Progress", "Backlog", or "Completed" (case-insensitive)
-- Tasks must use `- [ ]` / `- [x]` checkbox format only
-- **Every sprint must have a `###` sub-heading** with a number and theme: `### Sprint N: Theme`
-- Add completion dates when marking done: `- [x] Task (YYYY-MM-DD)`
-
-### When to Update
-- **Proactively ask the user** "Should I update the sprint doc?" when a task is completed, new work emerges, or priorities shift
-- Move completed tasks to Completed with `[x]` and date, keeping the sprint sub-heading
-- Never delete tasks without asking — move to Completed or Parked
-
-### Additional References
-- Detailed sprint roadmap: `docs/specs/future-sprints.md`
+- Use the `linear-pania` connection only. Other Linear connections on this machine belong to other workspaces; never read from or write to them for Pania work. If `linear-pania` is unavailable, stop and say so.
+- Each roadmap stage is a Linear project, plus "Plumbing & Operations" and "Landing Page". The roadmap itself is in `docs/specs/future-sprints.md`.
+- When work completes, update the matching Linear issue. When new work emerges, create an issue in the project it belongs to. Write issues in plain language for a product person, and note when one needs a decision or a Figma design from David.
+- `SPRINT.md` is frozen history as of 2026-12-22. Do not add to it or update it.
 - Security and privacy decisions: `docs/specs/security.md`
 
 ## Design Source
