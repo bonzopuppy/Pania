@@ -25,8 +25,14 @@ Work is tracked in Linear, in the **Pania** workspace (https://linear.app/pania)
 
 ## Design Source
 
-The Figma designs live on the **Pania** page of the "Labs" file (a multi-project file; ignore the other pages):
-https://www.figma.com/design/gctLQp0mLfIxhkmpNPNFMO/Labs
+The Figma designs live in the **Pania** design file, as of 2026-12-22:
+https://www.figma.com/design/X1GJ31yVmW8IpkafcicT5X/Pania
+
+- **App: current screens** holds the designs to build from.
+- **App: decisions** holds option drafts for David to pick from. New drafts go here, each in its own section titled "... : options (draft by Claude)", placed beside the existing ones. Never edit David's frames; work on copies.
+- The other pages are Cover, Website, Brand and Archive.
+
+The older "Pania" page in the multi-project "Labs" file (https://www.figma.com/design/gctLQp0mLfIxhkmpNPNFMO/Labs) is no longer the source. Do not add to it.
 
 ## Design Implementation Rules
 
