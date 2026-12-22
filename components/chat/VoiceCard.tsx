@@ -349,30 +349,30 @@ const styles = StyleSheet.create({
     paddingRight: 32,
   },
   thinkerInfo: {
-    fontSize: 12,
-    lineHeight: 15,
+    fontSize: Typography.readingLabel.fontSize,
+    lineHeight: Typography.readingLabel.lineHeight,
     opacity: 0.6,
     marginBottom: 16,
   },
   quoteText: {
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: Typography.readingQuote.fontSize,
+    lineHeight: Typography.readingQuote.lineHeight,
     marginBottom: 16,
   },
   sourceText: {
-    fontSize: 12,
-    lineHeight: 15,
+    fontSize: Typography.readingLabel.fontSize,
+    lineHeight: Typography.readingLabel.lineHeight,
     opacity: 0.6,
     marginBottom: 16,
   },
   tapHint: {
-    fontSize: 12,
+    fontSize: Typography.readingLabel.fontSize,
     textAlign: 'right',
   },
   // Expanded card styles
   contextText: {
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
     marginBottom: 24,
   },
   dottedDivider: {
@@ -393,13 +393,13 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   reflectionLabel: {
-    fontSize: 12,
-    lineHeight: 15,
+    fontSize: Typography.readingLabel.fontSize,
+    lineHeight: Typography.readingLabel.lineHeight,
     opacity: 0.6,
   },
   reflectionQuestion: {
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
   },
   seeAnotherButton: {
     height: 40,

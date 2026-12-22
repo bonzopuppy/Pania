@@ -23,6 +23,7 @@ export default function JournalsButton({ onPress }: JournalsButtonProps) {
     >
       <Pressable
         onPress={onPress}
+        hitSlop={6}
         style={({ pressed }) => [
           styles.button,
           {

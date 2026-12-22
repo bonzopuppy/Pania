@@ -173,6 +173,7 @@ const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatInput({
       <Pressable
         onPress={handleSubmit}
         disabled={isSubmitDisabled}
+        hitSlop={6}
         style={({ pressed }) => [
           styles.sendButton,
           {
@@ -229,15 +230,17 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     paddingLeft: Spacing.md,
     paddingRight: Spacing.sm,
-    paddingVertical: Spacing.sm,
-    minHeight: 48,
-    maxHeight: 120,
+    paddingVertical: 12,
+    minHeight: 56,
+    maxHeight: 134,
   },
   textInput: {
     flex: 1,
-    fontSize: Typography.body.fontSize,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: 22,
     minHeight: 24,
-    maxHeight: 96,
+    // Five full lines of 22, so a long message never shows a half-cut line.
+    maxHeight: 110,
     paddingTop: 0,
     paddingBottom: 0,
     textAlignVertical: 'center',

@@ -194,7 +194,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.md,
   },
   heading: {
-    fontSize: Typography.body.fontSize,
+    fontSize: Typography.reading.fontSize,
   },
   listContent: {
     paddingLeft: Spacing.md,
@@ -216,7 +216,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#F5F5F3',
   },
   noneCardText: {
-    fontSize: Typography.body.fontSize,
+    fontSize: Typography.reading.fontSize,
     color: '#7A7670',
     textAlign: 'center',
   },

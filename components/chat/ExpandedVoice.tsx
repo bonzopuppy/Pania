@@ -307,8 +307,8 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   quoteText: {
-    fontSize: 16,
-    lineHeight: 21.6,
+    fontSize: Typography.readingQuote.fontSize,
+    lineHeight: Typography.readingQuote.lineHeight,
     marginBottom: 16,
   },
   sourceText: {
@@ -318,8 +318,8 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   contextText: {
-    fontSize: 16,
-    lineHeight: 21.6,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
     marginBottom: 0,
   },
   brandingFooter: {

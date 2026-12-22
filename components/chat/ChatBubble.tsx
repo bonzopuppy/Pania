@@ -243,7 +243,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.md,
   },
   loadingText: {
-    fontSize: Typography.body.fontSize,
+    fontSize: Typography.reading.fontSize,
   },
 
   // Greeting
@@ -261,7 +261,7 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   questionText: {
-    fontSize: 16,
+    fontSize: Typography.reading.fontSize,
     lineHeight: 24,
   },
 
@@ -271,21 +271,21 @@ const styles = StyleSheet.create({
     maxWidth: '90%',
   },
   systemText: {
-    fontSize: Typography.body.fontSize,
-    lineHeight: Typography.body.lineHeight,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
   },
   acknowledgmentText: {
-    fontSize: Typography.body.fontSize,
-    lineHeight: Typography.body.lineHeight,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
     marginBottom: Spacing.sm,
   },
   questionPrompt: {
-    fontSize: Typography.body.fontSize,
-    lineHeight: Typography.body.lineHeight,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
   },
   voicesIntroText: {
-    fontSize: Typography.body.fontSize,
-    lineHeight: Typography.body.lineHeight,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
   },
 
   // User messages (right-aligned with background)
@@ -301,7 +301,7 @@ const styles = StyleSheet.create({
     backgroundColor: FigmaColors.userBubbleBackground,
   },
   userText: {
-    fontSize: Typography.body.fontSize,
-    lineHeight: Typography.body.lineHeight,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
   },
 });
