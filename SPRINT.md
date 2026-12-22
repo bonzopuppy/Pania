@@ -15,6 +15,7 @@ Current: **Sprint 2d — Journal UX & Features**
 - [ ] Rethink the conversation after "None of these speak to me" (build 4 feedback: it asks what you want, then shows very similar cards regardless of the answer)
 - [ ] Redesign the "None of these speak to me" state (build 4 feedback: large empty gap between the box and the reply below it)
 - [ ] Decide on a dedicated email sender (Resend) for sign-up and password reset emails before inviting outside testers
+- [ ] Move builds to Apple's iOS 27 tools before April 2027 (Apple warning ITMS-90725 on build 5; uploads are refused after that date)
 
 ### Sprint 2e: Landing Page Redesign
 - [ ] Confirm the departures from Figma (shortened Merton quote, three card tints, Terms/Privacy links, phone layout)
