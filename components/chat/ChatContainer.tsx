@@ -15,6 +15,7 @@ import { router } from 'expo-router';
 import SignupModal from '@/components/SignupModal';
 
 import ChatMessageList from './ChatMessageList';
+import type { ArrivingReplySource } from './ArrivingReply';
 import ChatInput, { ChatInputRef } from './ChatInput';
 import AiErrorNote from './AiErrorNote';
 
@@ -31,11 +32,15 @@ type AiCall =
   // The companion's own words, from the conversation so far as text.
   | { kind: 'reply'; transcript: string; shownThinkers: string[] };
 
-const AI_LOADING_TEXT: Record<AiCall['kind'], string> = {
+// The waiting line for the calls whose answer arrives all at once. The
+// companion's reply has none: it shows the Pania mark, then its words as they arrive.
+const AI_LOADING_TEXT: Record<Exclude<AiCall['kind'], 'reply'>, string> = {
   clarify: 'Thinking...',
   voices: 'Finding wisdom...',
-  reply: 'Reflecting...',
 };
+
+// Longest to wait for the last words of a reply to finish appearing on screen.
+const REPLY_SETTLE_TIMEOUT_MS = 4_000;
 
 // How long to wait for the "are the user's words stored?" check before giving up on it.
 const SAVE_CHECK_TIMEOUT_MS = 10_000;
@@ -87,6 +92,11 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   const [showDevMenu, setShowDevMenu] = useState(false);
   // Set when an AI call has failed (after one quiet retry). Drives the note above the text box.
   const [aiFailure, setAiFailure] = useState<{ call: AiCall; wordsSaved: boolean } | null>(null);
+  // The companion's reply while it is being written. It lives here, outside the
+  // conversation, so a half-written reply is never saved or sent back to the AI;
+  // the finished reply joins the conversation only once it has fully arrived.
+  const [arrivingReply, setArrivingReply] = useState<ArrivingReplySource | null>(null);
+  const replySettledRef = useRef<(() => void) | null>(null);
 
   // Latest state for code that runs after an await, where the values captured when
   // the function started may be out of date.
@@ -339,7 +349,25 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
         };
       }
       case 'reply': {
-        const reply = await aiService.getCompanionReply(call.transcript, call.shownThinkers);
+        // A fresh holder for each attempt: words from an attempt that failed or
+        // ran out of time can no longer reach the screen.
+        const arriving: ArrivingReplySource = { words: '', complete: false };
+        setArrivingReply(arriving);
+        const reply = await aiService.getCompanionReply(call.transcript, call.shownThinkers, (words) => {
+          arriving.words = words;
+        });
+        // The whole reply is here. Let its last words finish appearing before
+        // the finished reply takes their place.
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, REPLY_SETTLE_TIMEOUT_MS);
+          replySettledRef.current = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          arriving.words = reply.text;
+          arriving.complete = true;
+        });
+        replySettledRef.current = null;
         return () => {
           if (reply.text) addReflectionAcknowledgment(reply.text);
           // Rarely, the companion brings one voice; it shows after its words.
@@ -354,7 +382,8 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   const runAi = async (call: AiCall) => {
     setAiFailure(null);
     setLoading(false);
-    setLoading(true, AI_LOADING_TEXT[call.kind]);
+    setArrivingReply(null);
+    if (call.kind !== 'reply') setLoading(true, AI_LOADING_TEXT[call.kind]);
     try {
       let apply: () => void;
       try {
@@ -366,11 +395,16 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
         apply = await performAi(call);
       }
       setLoading(false);
+      setArrivingReply(null);
       apply();
     } catch (error) {
       console.warn('AI call failed:', call.kind, error instanceof Error ? error.message : error);
+      // Take any half-written reply off the screen straight away; the mark
+      // stays while the save check runs, as the spinner does for the other calls.
+      if (call.kind === 'reply') setArrivingReply({ words: '', complete: false });
       const wordsSaved = await confirmWordsSaved();
       setLoading(false);
+      setArrivingReply(null);
       setAiFailure({ call, wordsSaved });
     }
   };
@@ -844,6 +878,8 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
           isSaved={state.isSaved}
           bottomInset={(showInput ? 80 : insets.bottom) + (aiFailure ? 52 : 0)}
           hideSkeleton={!!aiFailure}
+          arrivingReply={arrivingReply}
+          onArrivingReplySettled={() => replySettledRef.current?.()}
         />
       </View>
 

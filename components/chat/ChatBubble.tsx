@@ -311,3 +311,11 @@ const styles = StyleSheet.create({
     lineHeight: Typography.reading.lineHeight,
   },
 });
+
+// The companion's own words. Shared with the reply shown while it is still
+// arriving, so that one turns into the other without anything moving.
+export const COMPANION_REPLY_COLOR = FigmaColors.text;
+export const companionReplyStyles = {
+  container: styles.systemContainer,
+  text: styles.acknowledgmentText,
+};

@@ -151,3 +151,72 @@ export function parseCompanionReply(raw: string, shownThinkers: string[] = []): 
   }
   return { text, voice };
 }
+
+/**
+ * What may be shown while a reply is still arriving: the companion's words only.
+ * Everything from the voice marker on is hidden, and so is any trailing text
+ * that could turn out to be the start of the marker once more arrives.
+ */
+export function visibleCompanionText(partial: string): string {
+  const markerAt = partial.indexOf(VOICE_MARKER);
+  if (markerAt !== -1) return partial.slice(0, markerAt).trim();
+
+  let end = partial.length;
+  for (let length = Math.min(VOICE_MARKER.length - 1, partial.length); length > 0; length--) {
+    if (partial.endsWith(VOICE_MARKER.slice(0, length))) {
+      end = partial.length - length;
+      break;
+    }
+  }
+  // The end is left untrimmed so a reader can tell a finished word (followed by
+  // a space) from one that is still arriving.
+  return partial.slice(0, end).trimStart();
+}
+
+/**
+ * Reads Anthropic's event stream a piece at a time. Feed it each chunk of the
+ * response as it arrives; it returns the new reply text found in that chunk.
+ * Throws if the stream reports an error.
+ */
+export function createSseTextReader() {
+  let buffer = '';
+  let done = false;
+
+  const readLine = (line: string): string => {
+    if (done || !line.startsWith('data: ')) return '';
+    const data = line.slice(6).trim();
+    if (data === '[DONE]') {
+      done = true;
+      return '';
+    }
+    let event: { type?: string; error?: { message?: string }; delta?: { type?: string; text?: string } };
+    try {
+      event = JSON.parse(data);
+    } catch {
+      return '';
+    }
+    if (event.type === 'error') {
+      throw new Error(`Anthropic stream error: ${event.error?.message || 'unknown'}`);
+    }
+    if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
+      return event.delta.text ?? '';
+    }
+    return '';
+  };
+
+  return {
+    /** Add a chunk; returns the reply text it completed. */
+    push(chunk: string): string {
+      buffer += chunk;
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      return lines.map(readLine).join('');
+    },
+    /** Call once the stream has ended, for a last line with no line break after it. */
+    flush(): string {
+      const rest = buffer;
+      buffer = '';
+      return readLine(rest);
+    },
+  };
+}

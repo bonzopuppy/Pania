@@ -3,10 +3,17 @@
  * Handles communication with Claude API via Supabase Edge Function proxy
  */
 
+import { fetch as streamingFetch } from 'expo/fetch';
 import { supabase } from './supabase';
 import { anonymize } from './anonymize';
 import { getUserName } from './storage';
-import { CompanionReply, VOICE_MARKER, parseCompanionReply } from './companion';
+import {
+  CompanionReply,
+  VOICE_MARKER,
+  createSseTextReader,
+  parseCompanionReply,
+  visibleCompanionText,
+} from './companion';
 
 export type { CompanionReply };
 
@@ -234,6 +241,71 @@ class AIService {
   }
 
   /**
+   * Like callClaudeStreaming, but hands over the text as it arrives instead of
+   * waiting for the end. Used for the companion's reply only.
+   *
+   * supabase.functions.invoke goes through React Native's built-in fetch, which
+   * cannot read a response a piece at a time. Expo's own fetch (part of the
+   * expo package already in the app) can, so this calls the same edge function
+   * with it, signed in the same way.
+   */
+  private async callClaudeLive(
+    systemPrompt: string,
+    userMessage: string,
+    options: { max_tokens: number; signal: AbortSignal; onText: (soFar: string) => void }
+  ): Promise<string> {
+    const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
+    const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
+    const { data: { session } } = await supabase.auth.getSession();
+
+    const response = await streamingFetch(`${supabaseUrl}/functions/v1/claude-proxy`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: anonKey,
+        Authorization: `Bearer ${session?.access_token ?? anonKey}`,
+      },
+      body: JSON.stringify({
+        system: systemPrompt,
+        messages: [{ role: 'user', content: userMessage }],
+        model: DEFAULT_MODEL,
+        max_tokens: options.max_tokens,
+        stream: true,
+      }),
+      signal: options.signal,
+    });
+
+    if (!response.ok) {
+      throw new Error(`AI streaming proxy error: ${response.status}`);
+    }
+
+    const sse = createSseTextReader();
+    let accumulated = '';
+    const add = (text: string) => {
+      if (!text || options.signal.aborted) return;
+      accumulated += text;
+      options.onText(accumulated);
+    };
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      // No readable stream here: the whole reply arrives at once, as before.
+      add(sse.push(await response.text()));
+    } else {
+      const decoder = new TextDecoder();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        add(sse.push(decoder.decode(value, { stream: true })));
+      }
+      add(sse.push(decoder.decode()));
+    }
+    add(sse.flush());
+
+    return accumulated;
+  }
+
+  /**
    * Parse JSON from a response, tolerant of trailing text.
    * Tries direct parse first, falls back to regex extraction.
    */
@@ -308,8 +380,14 @@ Please surface 4 NEW passages from different traditions that speak to this situa
    * The companion's next reply in the open conversation.
    * @param transcript the conversation so far (see buildCompanionTranscript)
    * @param shownThinkers thinkers already shown, which it must not bring again
+   * @param onWords called as the reply arrives, with the companion's words so
+   *   far. Never includes the voice marker or anything after it.
    */
-  async getCompanionReply(transcript: string, shownThinkers: string[]): Promise<CompanionReply> {
+  async getCompanionReply(
+    transcript: string,
+    shownThinkers: string[],
+    onWords?: (wordsSoFar: string) => void
+  ): Promise<CompanionReply> {
     const safeTranscript = await this.anonymizeText(transcript);
     const userMessage = `The conversation so far:
 
@@ -318,9 +396,10 @@ ${safeTranscript}
 ${shownThinkers.length ? `Thinkers already shown (do not bring a voice from any of them): ${shownThinkers.join(', ')}\n\n` : ''}Write the companion's next reply.`;
 
     const response = await withTimeout(TIMEOUT_MS.reply, (signal) =>
-      this.callClaudeStreaming(COMPANION_SYSTEM_PROMPT, userMessage, {
+      this.callClaudeLive(COMPANION_SYSTEM_PROMPT, userMessage, {
         max_tokens: 2048,
         signal,
+        onText: (soFar) => onWords?.(visibleCompanionText(soFar)),
       })
     );
 
