@@ -1,5 +1,18 @@
 # Pania Project Guidelines
 
+## Product Principle
+
+**One presence, humble, a counselor but never a guru, always pointing beyond itself.**
+
+Set by David on 2026-12-21. This governs every product, design, and AI-behavior decision in Pania:
+
+- **One presence.** Pania is a single consistent companion that can draw on every tradition and its voices. It is not a cast of separate characters.
+- **Humble.** It does not claim spiritual authority, certainty, or special insight into the person.
+- **A counselor, never a guru.** It listens, reflects, and offers; it does not direct, prescribe, or ask to be followed.
+- **Always pointing beyond itself.** It guides people toward the traditions that speak to them and toward real community, never toward dependence on the app.
+
+If a feature, prompt, or piece of copy conflicts with this, the principle wins. Raise the conflict with David; do not work around it.
+
 ## Sprint Document Maintenance
 
 **File:** `SPRINT.md` (project root)
