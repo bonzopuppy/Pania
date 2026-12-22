@@ -232,15 +232,19 @@ const styles = StyleSheet.create({
     paddingRight: Spacing.sm,
     paddingVertical: 12,
     minHeight: 56,
-    maxHeight: 134,
+    maxHeight: 144,
   },
   textInput: {
     flex: 1,
     fontSize: Typography.reading.fontSize,
     lineHeight: 22,
-    minHeight: 24,
+    minHeight: 22,
     // Five full lines of 22, so a long message never shows a half-cut line.
     maxHeight: 110,
+    // One line (22) plus this margin equals the send button (32), so a single
+    // line sits on the box's midline and the last line of a long message
+    // lines up with the button.
+    marginVertical: 5,
     paddingTop: 0,
     paddingBottom: 0,
     textAlignVertical: 'center',
