@@ -179,15 +179,15 @@ const styles = StyleSheet.create({
     fontSize: Typography.body.fontSize,
   },
   dates: {
-    fontSize: Typography.caption.fontSize,
+    fontSize: Typography.readingLabel.fontSize,
   },
   passage: {
-    fontSize: Typography.body.fontSize,
-    lineHeight: Typography.body.lineHeight * 1.1,
+    fontSize: Typography.readingQuote.fontSize,
+    lineHeight: Typography.readingQuote.lineHeight,
     marginBottom: Spacing.sm,
   },
   source: {
-    fontSize: Typography.caption.fontSize,
+    fontSize: Typography.readingLabel.fontSize,
     marginBottom: Spacing.sm,
     fontStyle: 'italic',
   },
@@ -207,8 +207,8 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.xs,
   },
   reflection: {
-    fontSize: Typography.body.fontSize,
-    lineHeight: Typography.body.lineHeight,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
     fontStyle: 'italic',
   },
 });

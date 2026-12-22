@@ -235,7 +235,7 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.xs,
   },
   promptText: {
-    fontSize: Typography.body.fontSize,
-    lineHeight: Typography.body.lineHeight,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
   },
 });

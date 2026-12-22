@@ -4,7 +4,7 @@ import { Swipeable } from 'react-native-gesture-handler';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { Fonts, Spacing, Palette } from '@/constants/theme';
+import { Fonts, Spacing, Palette, Typography } from '@/constants/theme';
 import { JournalEntry, ConversationData } from '@/services/journal';
 import PromptIcon from '@/assets/images/icons/prompt.svg';
 import DeleteIcon from '@/assets/images/icons/delete.svg';
@@ -414,8 +414,8 @@ const styles = StyleSheet.create({
     marginBottom: 9,
   },
   quoteText: {
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: Typography.readingQuote.fontSize,
+    lineHeight: Typography.readingQuote.lineHeight,
   },
   incompleteLabel: {
     fontSize: 14,
