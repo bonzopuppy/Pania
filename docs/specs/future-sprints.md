@@ -1,5 +1,52 @@
 # Sprints
 
+## Direction: The Companion
+
+Set by David on 2026-12-21. Pania grows from a journal that surfaces wisdom into a spiritual companion: an AI that remembers, takes initiative, and follows through over time, instead of only answering the last message.
+
+**The principle (see CLAUDE.md):** One presence, humble, a counselor but never a guru, always pointing beyond itself.
+
+The companion is one consistent presence that can draw on every tradition and its voices. When a person responds to one tradition more often, it guides them toward that tradition and its community.
+
+This is the happy path: five stages, each a real product on its own, each making the next possible. The numbered sprints below are the existing plan; each stage notes which of them it absorbs. Sprint order below has not been rearranged to match yet.
+
+### Stage 1: It listens
+The conversation responds to what the person actually said. If they say none of the voices helped, the companion stays with them instead of presenting more cards. Voices become something it reaches for when the moment calls for it, not the default reply.
+
+- Absorbs: "Conversational follow-up after voice selection" (Sprint 2d) and the two items from build 4 testing (the conversation after "None of these speak to me", and how that state looks).
+- Done when: a person who rejects the first set of voices feels heard, and the next thing the companion says could only have been said to them.
+
+### Stage 2: It remembers
+The companion draws on past entries: recurring themes, what the person was carrying last month, which voices and traditions have landed before.
+
+- Absorbs: Sprint 6 (Personalization) and Sprint 7 (Deeper Journaling), plus the Privacy Pledge page and data export from Sprint 2d, which become the promise that makes memory acceptable.
+- Needs: a plain statement of what it remembers, and a way for the person to see and erase it.
+- Open question: entries are encrypted on the device so that Pania cannot read them. Memory has to be designed inside that promise, not around it.
+- Done when: the companion can refer accurately to something from a past entry without being asked, and the person can see and delete what it holds.
+
+### Stage 3: It reaches out
+A morning or evening rhythm, and check-ins that refer to the person's own life instead of generic reminders.
+
+- Absorbs: Sprint 4 (Push Notifications) and Sprint 5 (Streak Tracking).
+- Likely home for the paid plan (Sprint 3): the free journal listens; the paid companion remembers and shows up. Not decided; the current monetization spec gates on voices.
+- Done when: people open the app because the companion said something worth answering.
+
+### Stage 4: It walks with you
+Practices over days and weeks, drawn from whichever traditions fit: a suggested discipline, a follow-up, a look back at how the person has changed. By this stage the companion knows which traditions a person leans toward and can say so.
+
+- Done when: a person completes a practice over several days and the companion reflects back what changed.
+
+### Stage 5: It points outward
+When someone keeps responding to one tradition, the companion guides them toward that tradition's depth and its people: readings, teachers, local or online communities.
+
+- Most unknowns of any stage: it needs partnerships or a trusted directory. How this works is undecided.
+- Done when: people find a real community through Pania.
+
+### Alongside the stages
+Plumbing, not stages: Android launch (Sprint 3.5), moving builds to Apple's iOS 27 tools before April 2027, a dedicated email sender, and the post-launch privacy enhancements.
+
+---
+
 ## Completed
 
 ### Sprint 0: Privacy & Security (Before Launch)
