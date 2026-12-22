@@ -123,8 +123,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   userText: {
-    fontSize: Typography.body.fontSize,
-    lineHeight: Typography.body.lineHeight,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
   },
   aiBubbleContainer: {
     alignItems: 'flex-start',
@@ -150,7 +150,7 @@ const styles = StyleSheet.create({
     paddingLeft: Spacing.md + 4, // Account for accent bar
   },
   aiText: {
-    fontSize: Typography.body.fontSize,
-    lineHeight: Typography.body.lineHeight,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
   },
 });
