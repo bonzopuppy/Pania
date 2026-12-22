@@ -209,25 +209,42 @@ class AIService {
       throw new Error('Unexpected streaming response type');
     }
 
-    // Parse SSE events and accumulate text deltas
+    // Parse SSE events and accumulate text deltas. A reply only counts if every
+    // piece could be read and the AI said it had finished. Anything less is a
+    // failed reply: skipping a piece used to leave a hole in the text that
+    // still looked like a complete answer.
     let accumulated = '';
+    let stopReason: string | null = null;
+    let finished = false;
     const lines = sseText.split('\n');
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue;
-      const eventData = line.slice(6);
+    for (const rawLine of lines) {
+      const line = rawLine.replace(/\r$/, '');
+      if (!line.startsWith('data:')) continue;
+      const eventData = line.slice(5).trim();
+      if (!eventData) continue;
       if (eventData === '[DONE]') break;
+      let event: any;
       try {
-        const event = JSON.parse(eventData);
-        if (event.type === 'error') {
-          throw new Error(`Anthropic stream error: ${event.error?.message || 'unknown'}`);
-        }
-        if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
-          accumulated += event.delta.text;
-        }
-      } catch (e) {
-        if (e instanceof SyntaxError) continue;
-        throw e;
+        event = JSON.parse(eventData);
+      } catch {
+        throw new Error('AI reply arrived with an unreadable piece');
       }
+      if (event.type === 'error') {
+        throw new Error(`Anthropic stream error: ${event.error?.message || 'unknown'}`);
+      }
+      if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
+        accumulated += event.delta.text;
+      }
+      if (event.type === 'message_delta' && event.delta?.stop_reason) {
+        stopReason = event.delta.stop_reason;
+      }
+      if (event.type === 'message_stop') {
+        finished = true;
+      }
+    }
+
+    if (!finished || (stopReason !== 'end_turn' && stopReason !== 'stop_sequence')) {
+      throw new Error(`AI reply was cut short (${stopReason ?? 'no end marker'})`);
     }
 
     return options?.prefill ? options.prefill + accumulated : accumulated;
