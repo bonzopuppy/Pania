@@ -756,7 +756,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
       return 'Share your thoughts...';
     }
     if (state.stage === 'showing_voices') {
-      return 'Ask about any card or share more context...';
+      return 'Ask about any card or share more...';
     }
     if (state.stage === 'voice_selected') {
       return 'Add your reflections...';
