@@ -12,7 +12,14 @@ export type ChatMessage =
   | { type: 'voice_cards'; voices: Passage[]; id: string }
   | { type: 'selected_voice'; voice: Passage; expanded: boolean; id: string }
   | { type: 'loading'; text?: string; id: string }
-  | { type: 'reflection_acknowledgment'; text: string; id: string };
+  // The companion's own words. Used for every reply after the first voice cards
+  // (the name is from when this was only an acknowledgment of a reflection).
+  | { type: 'reflection_acknowledgment'; text: string; id: string }
+  // The person tapped "None of these speak to me". Not shown; kept so the
+  // companion, and the saved conversation, know it happened.
+  | { type: 'voices_declined'; id: string }
+  // A single voice the companion brought mid-conversation.
+  | { type: 'offered_voice'; voice: Passage; id: string };
 
 export type ChatStage =
   | 'initial'
@@ -22,8 +29,8 @@ export type ChatStage =
   | 'loading_voices'
   | 'showing_voices'
   | 'voice_selected'
-  | 'generating_acknowledgment'
-  | 'reflection_acknowledged';
+  | 'generating_acknowledgment' // the companion is writing a reply
+  | 'reflection_acknowledged'; // open conversation: the person can write whenever they like
 
 export interface ChatState {
   messages: ChatMessage[];
@@ -54,7 +61,6 @@ type ChatAction =
   | { type: 'RESET_TO_VOICES' }
   | { type: 'SET_AVAILABLE_VOICES'; voices: Passage[] }
   | { type: 'ADD_SHOWN_THINKERS'; thinkers: string[] }
-  | { type: 'PREPARE_FOR_MORE_VOICES' }
   | { type: 'SET_JOURNAL_ENTRY_ID'; id: string | null }
   | { type: 'RESTORE_FROM_ENTRY'; entry: JournalEntry };
 
@@ -175,16 +181,6 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
         shownThinkers: [...state.shownThinkers, ...action.thinkers],
       };
 
-    case 'PREPARE_FOR_MORE_VOICES':
-      // Collapse the selected voice but keep it in chat history
-      return {
-        ...state,
-        messages: state.messages.map((msg) =>
-          msg.type === 'selected_voice' ? { ...msg, expanded: false } : msg
-        ),
-        selectedVoice: null,
-      };
-
     case 'SET_JOURNAL_ENTRY_ID':
       return {
         ...state,
@@ -201,7 +197,7 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
       }
 
       // Convert stored conversation messages back to ChatMessages
-      const restoredMessages: ChatMessage[] = conversationData.messages.map((msg, index) => {
+      const restoredMessages = conversationData.messages.map((msg, index): ChatMessage | null => {
         const id = `restored-${index}-${Date.now()}`;
         switch (msg.type) {
           case 'greeting':
@@ -220,10 +216,15 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
             return { type: 'selected_voice', voice: msg.voice, expanded: true, id };
           case 'reflection_acknowledgment':
             return { type: 'reflection_acknowledgment', text: msg.text, id };
+          case 'voices_declined':
+            return { type: 'voices_declined', id };
+          case 'offered_voice':
+            return { type: 'offered_voice', voice: msg.voice, id };
           default:
-            return { type: 'greeting', text: '', id };
+            // A message type this version doesn't know: leave it out
+            return null;
         }
-      });
+      }).filter((msg): msg is ChatMessage => msg !== null);
 
       return {
         ...state,
@@ -262,18 +263,18 @@ interface ChatContextValue {
   submitUserInput: (text: string) => void;
   addClarifyingQuestion: (acknowledgment: string, question: string) => void;
   submitUserResponse: (text: string) => void;
-  submitReflection: (text: string, options?: { messageAlreadyAdded?: boolean }) => void;
   addUserMessage: (text: string) => void;
   setUserInput: (text: string) => void;
   setClarification: (text: string) => void;
   addReflectionAcknowledgment: (text: string) => void;
+  declineVoices: () => void;
+  addOfferedVoice: (voice: Passage) => void;
   addVoicesIntro: (text: string) => void;
   showVoiceCards: (voices: Passage[]) => void;
   selectVoice: (voice: Passage) => void;
   expandVoice: (expanded: boolean) => void;
   seeAnotherVoice: () => void;
   setAvailableVoices: (voices: Passage[]) => void;
-  prepareForMoreVoices: () => void;
   startOver: () => void;
   setLoading: (isLoading: boolean, text?: string) => void;
   setSaved: (saved: boolean) => void;
@@ -355,23 +356,31 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: 'SET_CLARIFICATION', clarification: text });
   }, []);
 
-  const submitReflection = useCallback((text: string, options?: { messageAlreadyAdded?: boolean }) => {
-    if (!options?.messageAlreadyAdded) {
-      dispatch({
-        type: 'ADD_MESSAGE',
-        message: { type: 'user_response', text, id: generateId() },
-      });
-    }
-    // Store reflection in clarification field
-    dispatch({ type: 'SET_CLARIFICATION', clarification: text });
-    dispatch({ type: 'SET_STAGE', stage: 'generating_acknowledgment' });
-  }, []);
-
   const addReflectionAcknowledgment = useCallback((text: string) => {
     dispatch({
       type: 'ADD_MESSAGE',
       message: { type: 'reflection_acknowledgment', text, id: generateId() },
     });
+    dispatch({ type: 'SET_STAGE', stage: 'reflection_acknowledged' });
+  }, []);
+
+  // The person tapped "None of these speak to me": record it and let the companion reply.
+  const declineVoices = useCallback(() => {
+    dispatch({
+      type: 'ADD_MESSAGE',
+      message: { type: 'voices_declined', id: generateId() },
+    });
+    dispatch({ type: 'SET_STAGE', stage: 'generating_acknowledgment' });
+  }, []);
+
+  // A single voice the companion brought. It is not the person's chosen voice,
+  // so selectedVoice is left alone.
+  const addOfferedVoice = useCallback((voice: Passage) => {
+    dispatch({
+      type: 'ADD_MESSAGE',
+      message: { type: 'offered_voice', voice, id: generateId() },
+    });
+    dispatch({ type: 'ADD_SHOWN_THINKERS', thinkers: [voice.thinker] });
     dispatch({ type: 'SET_STAGE', stage: 'reflection_acknowledged' });
   }, []);
 
@@ -421,10 +430,6 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: 'SET_AVAILABLE_VOICES', voices });
   }, []);
 
-  const prepareForMoreVoices = useCallback(() => {
-    dispatch({ type: 'PREPARE_FOR_MORE_VOICES' });
-  }, []);
-
   const startOver = useCallback(() => {
     dispatch({ type: 'RESET_CHAT' });
   }, []);
@@ -469,7 +474,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     // Convert ChatMessages to ConversationMessages (strip internal IDs, add timestamps)
     const messages: ConversationMessage[] = state.messages
       .filter(msg => msg.type !== 'loading') // Exclude loading messages
-      .map(msg => {
+      .map((msg): ConversationMessage => {
         const timestamp = new Date().toISOString();
         switch (msg.type) {
           case 'greeting':
@@ -488,6 +493,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             return { type: 'selected_voice', voice: msg.voice, timestamp };
           case 'reflection_acknowledgment':
             return { type: 'reflection_acknowledgment', text: msg.text, timestamp };
+          case 'voices_declined':
+            return { type: 'voices_declined', timestamp };
+          case 'offered_voice':
+            return { type: 'offered_voice', voice: msg.voice, timestamp };
           default:
             return { type: 'greeting', text: '', timestamp };
         }
@@ -512,18 +521,18 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     submitUserInput,
     addClarifyingQuestion,
     submitUserResponse,
-    submitReflection,
     addUserMessage,
     setUserInput,
     setClarification,
     addReflectionAcknowledgment,
+    declineVoices,
+    addOfferedVoice,
     addVoicesIntro,
     showVoiceCards,
     selectVoice,
     expandVoice,
     seeAnotherVoice,
     setAvailableVoices,
-    prepareForMoreVoices,
     startOver,
     setLoading,
     setSaved,

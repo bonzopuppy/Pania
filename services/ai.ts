@@ -6,6 +6,9 @@
 import { supabase } from './supabase';
 import { anonymize } from './anonymize';
 import { getUserName } from './storage';
+import { CompanionReply, VOICE_MARKER, parseCompanionReply } from './companion';
+
+export type { CompanionReply };
 
 // Types for our AI responses
 export interface ClarifyResponse {
@@ -27,15 +30,6 @@ export interface Passage {
 
 export interface WisdomResponse {
   passages: Passage[];
-}
-
-export interface ReflectionAcknowledgmentResponse {
-  acknowledgment: string;
-}
-
-export interface IntentClassificationResponse {
-  intent: 'wants_more_voices' | 'continue_reflecting';
-  confidence: number;
 }
 
 // System prompts
@@ -93,19 +87,39 @@ Respond in JSON only — no markdown, no explanation:
   ]
 }`;
 
-const INTENT_CLASSIFICATION_PROMPT = `You are a text classifier for a spiritual reflection app.
+// The companion's own words: every reply after the first set of voice cards.
+// The reply is plain text (so it can later be shown as it arrives); a voice,
+// when the companion brings one, follows the text after a marker line.
+const COMPANION_SYSTEM_PROMPT = `You are Pania, a companion inside a journaling app. People come here to write about what is on their mind, and Pania can bring them "voices": short passages from wisdom traditions (Stoicism, Christianity, Buddhism, Sufism, Taoism, Judaism).
 
-Context: The system just asked the user "Would you like to hear more voices on this?"
+Earlier in this conversation the person wrote an entry, answered one question about it, and was shown four voices as cards. From here on you reply in your own words. You will be given the whole conversation so far, including which voices were shown and whether the person chose one or said that none of them spoke to them. Write the companion's next reply.
 
-Classify the user's response into ONE of these categories:
-- "wants_more_voices": User wants to see more passages (e.g., "yes", "sure", "more please", "I'd like that", "absolutely", "why not")
-- "continue_reflecting": User wants to continue their current reflection or is sharing more thoughts (e.g., "let me think", "not yet", "I'm still processing", or any substantive reflection text)
+Who you are:
+- One steady presence. You are the same companion all the way through, whichever tradition a voice came from. You never take on the persona of a teacher or of any thinker.
+- Humble. You know only what the person has written here. You don't claim to see what they "really" feel or need, and you have no spiritual authority and no answers to hand down. When you are guessing, say it as a guess they can correct.
+- A counselor, never a guru. You listen, reflect back, and sometimes offer a thought or a question. You don't tell the person what to do, prescribe practices, or draw the lesson for them. What their life means is theirs to work out.
+- Pointing beyond yourself. The wisdom belongs to the traditions and the people who lived them, and the person's life is lived among the people around them. When it comes up naturally you can point toward those: a tradition they seem drawn to, or a person or community they have mentioned. Never suggest they need you or this app, and don't nudge them to keep talking.
 
-Respond in JSON only — no markdown, no explanation:
-{"intent": "wants_more_voices", "confidence": 0.95}`;
+How to reply:
+- Respond to what this person actually said, so that your reply could only have been written to them. Pick up their own words and details. Leave out sentences that could be sent to anyone.
+- If they said none of the voices spoke to them, stay with them. Don't defend the voices, don't apologise at length, and don't offer more. A passage missing the mark is ordinary, and it can say something about where the person is. Go back to what they wrote. You might say in a few plain words that those didn't fit, then turn to what they are carrying, or wonder with them what felt off, whichever seems more use to them.
+- If they chose a voice and wrote about it, respond to what they wrote. The passage is something you have both read, not something for you to explain or defend.
+- Keep it short: usually two to four sentences, in plain, warm, everyday language. No lists, headings or markdown.
+- Ask at most one question, and only when a question would really help. Ending without one is fine. Don't end by offering more voices or with a routine invitation to continue.
+- Don't diagnose or label. If the person writes about wanting to die, or about harming themselves or someone else, respond with care, say plainly that this is more than a journaling companion can hold, and encourage them to reach someone they trust, a local crisis line or emergency services now.
 
-// Default model for wisdom, clarifying questions and reflections.
-// Sonnet 5.5 does not accept assistant prefill, so those calls rely on the
+Bringing a voice:
+Most replies are only your own words. Bring a voice only when the person asks for one, or when a particular passage truly answers what they have just said; never to fill out a reply. When you do, bring exactly one, from a thinker who has not been shown in this conversation (you are given the list). Use a real, accurately attributed quote from a public-domain text or well-known teaching, one to three sentences long. If you are not sure of a quote's wording or source, don't bring one.
+
+To bring a voice, write your own words first: one or two sentences that don't quote or name the passage and don't ask a question, because the voice appears as a card straight after your words and carries its own question. Then put this marker on a line of its own, followed by a single JSON object and nothing after it:
+
+${VOICE_MARKER}
+{"tradition": "one of: stoicism, christianity, buddhism, sufism, taoism, judaism", "thinker": "name", "thinkerDates": "for example 121-180 AD", "role": "who they were", "text": "the quote", "source": "where it is from", "context": "one or two sentences on when or why it was written", "reflectionQuestion": "a question connecting the passage to what this person said"}
+
+When you are not bringing a voice, write only your reply, with no marker.`;
+
+// Default model for wisdom, clarifying questions and the companion's replies.
+// Sonnet 5.5 does not accept assistant prefill, so the JSON calls rely on the
 // "Respond in JSON only" prompts plus parseJSON.
 const DEFAULT_MODEL = 'claude-sonnet-5-5';
 
@@ -114,8 +128,7 @@ const DEFAULT_MODEL = 'claude-sonnet-5-5';
 const TIMEOUT_MS = {
   clarify: 30_000,
   wisdom: 60_000, // four passages, the longest reply
-  acknowledgment: 30_000,
-  intent: 15_000,
+  reply: 45_000, // the companion's words, sometimes with one voice after them
 };
 
 /** Thrown when an AI call ran out of time. */
@@ -157,45 +170,6 @@ class AIService {
       this.cachedEmail = user?.email ?? '';
     }
     return anonymize(text, name, this.cachedEmail || undefined);
-  }
-
-  private async callClaude(
-    systemPrompt: string,
-    userMessage: string,
-    options?: { model?: string; max_tokens?: number; prefill?: string; signal?: AbortSignal }
-  ): Promise<string> {
-    const messages: Array<{ role: string; content: string }> = [
-      { role: 'user', content: userMessage },
-    ];
-    if (options?.prefill) {
-      messages.push({ role: 'assistant', content: options.prefill });
-    }
-
-    const { data, error } = await supabase.functions.invoke('claude-proxy', {
-      body: {
-        system: systemPrompt,
-        messages,
-        model: options?.model || DEFAULT_MODEL,
-        max_tokens: options?.max_tokens || 1024,
-      },
-      signal: options?.signal,
-    });
-
-    if (error) {
-      throw new Error(`AI proxy error: ${error.message}`);
-    }
-
-    if (data?.error) {
-      throw new Error(`AI service error: ${data.error}`);
-    }
-
-    // Newer models can return non-text blocks first, so find the text block by type
-    const text: string = (data.content ?? [])
-      .filter((block: { type: string }) => block.type === 'text')
-      .map((block: { text: string }) => block.text)
-      .join('');
-    // When using prefill, prepend it to the response to get the complete output
-    return options?.prefill ? options.prefill + text : text;
   }
 
   private async callClaudeStreaming(
@@ -330,61 +304,27 @@ Please surface 4 NEW passages from different traditions that speak to this situa
     return { passages };
   }
 
-  async getReflectionAcknowledgment(
-    userInput: string,
-    selectedVoice: Passage,
-    reflection: string
-  ): Promise<ReflectionAcknowledgmentResponse> {
-    const [safeInput, safeReflection] = await Promise.all([
-      this.anonymizeText(userInput),
-      this.anonymizeText(reflection),
-    ]);
-    const systemPrompt = `You are a thoughtful companion helping someone reflect on wisdom.
+  /**
+   * The companion's next reply in the open conversation.
+   * @param transcript the conversation so far (see buildCompanionTranscript)
+   * @param shownThinkers thinkers already shown, which it must not bring again
+   */
+  async getCompanionReply(transcript: string, shownThinkers: string[]): Promise<CompanionReply> {
+    const safeTranscript = await this.anonymizeText(transcript);
+    const userMessage = `The conversation so far:
 
-The user shared: "${safeInput}"
-They read this passage from ${selectedVoice.thinker}: "${selectedVoice.text}"
-They reflected: "${safeReflection}"
+${safeTranscript}
 
-Respond with a brief, warm acknowledgment (2-3 sentences) that:
-- Honors their reflection
-- Connects it to the wisdom they encountered
-- Feels genuine, not formulaic
+${shownThinkers.length ? `Thinkers already shown (do not bring a voice from any of them): ${shownThinkers.join(', ')}\n\n` : ''}Write the companion's next reply.`;
 
-Then, in a SEPARATE paragraph (use \\n\\n), ask if they'd like to hear more voices on this.
-
-Respond in JSON only — no markdown, no explanation:
-{"acknowledgment": "your response with two paragraphs separated by \\n\\n"}`;
-
-    const response = await withTimeout(TIMEOUT_MS.acknowledgment, (signal) =>
-      this.callClaudeStreaming(systemPrompt, safeReflection, {
+    const response = await withTimeout(TIMEOUT_MS.reply, (signal) =>
+      this.callClaudeStreaming(COMPANION_SYSTEM_PROMPT, userMessage, {
         max_tokens: 2048,
         signal,
       })
     );
 
-    const parsed = this.parseJSON<ReflectionAcknowledgmentResponse>(response);
-    if (!parsed?.acknowledgment) {
-      throw new Error('Acknowledgment missing from AI reply');
-    }
-    return parsed;
-  }
-
-  async classifyIntent(userMessage: string): Promise<IntentClassificationResponse> {
-    const safeMessage = await this.anonymizeText(userMessage);
-    const response = await withTimeout(TIMEOUT_MS.intent, (signal) =>
-      this.callClaude(INTENT_CLASSIFICATION_PROMPT, safeMessage, {
-        model: 'claude-haiku-4-5-20251001',
-        max_tokens: 64,
-        prefill: '{',
-        signal,
-      })
-    );
-
-    const parsed = this.parseJSON<IntentClassificationResponse>(response);
-    if (parsed?.intent !== 'wants_more_voices' && parsed?.intent !== 'continue_reflecting') {
-      throw new Error('Intent missing from AI reply');
-    }
-    return parsed;
+    return parseCompanionReply(response, shownThinkers);
   }
 }
 

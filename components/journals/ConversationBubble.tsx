@@ -47,7 +47,12 @@ export default function ConversationBubble({ message, tradition }: ConversationB
   };
 
   // Skip voice_cards and selected_voice - these are handled by VoiceCardMini
-  if (message.type === 'voice_cards' || message.type === 'selected_voice') {
+  if (
+    message.type === 'voice_cards' ||
+    message.type === 'selected_voice' ||
+    message.type === 'offered_voice' ||
+    message.type === 'voices_declined'
+  ) {
     return null;
   }
 
