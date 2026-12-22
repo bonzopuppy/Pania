@@ -69,11 +69,12 @@ export default function ChatMessageList({
       );
     }
 
-    // Handle selected_voice specially
-    if (message.type === 'selected_voice') {
+    // A voice the person chose, or a single voice the companion brought later.
+    // Both use the same card; only a chosen voice can be swapped for another.
+    if (message.type === 'selected_voice' || message.type === 'offered_voice') {
       const reflectionText = message.voice.reflectionQuestion || 'How does this resonate with your situation?';
       // Only show "See another voice" before the user has reflected
-      const canSeeAnother = stage === 'voice_selected';
+      const canSeeAnother = message.type === 'selected_voice' && stage === 'voice_selected';
       return (
         <View key={message.id}>
           <ExpandedVoice

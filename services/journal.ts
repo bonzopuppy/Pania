@@ -13,7 +13,12 @@ export type ConversationMessage =
   | { type: 'voices_intro'; text: string; timestamp: string }
   | { type: 'voice_cards'; voices: Passage[]; timestamp: string }
   | { type: 'selected_voice'; voice: Passage; timestamp: string }
-  | { type: 'reflection_acknowledgment'; text: string; timestamp: string };
+  // The companion's own words (every reply after the first voice cards)
+  | { type: 'reflection_acknowledgment'; text: string; timestamp: string }
+  // The person tapped "None of these speak to me"
+  | { type: 'voices_declined'; timestamp: string }
+  // A single voice the companion brought mid-conversation
+  | { type: 'offered_voice'; voice: Passage; timestamp: string };
 
 // Structured conversation data for storage
 export type ConversationData = {

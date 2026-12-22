@@ -39,6 +39,16 @@ export default function ConversationReplay({ conversationData, tradition }: Conv
       );
     }
 
+    // The person's "None of these speak to me" tap has no line of its own
+    if (message.type === 'voices_declined') {
+      return null;
+    }
+
+    // A voice the companion brought mid-conversation (not one the person picked)
+    if (message.type === 'offered_voice') {
+      return <VoiceCardMini key={index} voice={message.voice} />;
+    }
+
     // Handle selected voice
     if (message.type === 'selected_voice') {
       return (

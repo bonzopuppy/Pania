@@ -209,7 +209,13 @@ export default function ChatBubble({ message, userName }: ChatBubbleProps) {
   }
 
   // Skip rendering for voice_cards and selected_voice - handled separately
-  if (message.type === 'voice_cards' || message.type === 'selected_voice') {
+  // voices_declined is a record of the "None of these" tap and has nothing to show
+  if (
+    message.type === 'voice_cards' ||
+    message.type === 'selected_voice' ||
+    message.type === 'offered_voice' ||
+    message.type === 'voices_declined'
+  ) {
     return null;
   }
 

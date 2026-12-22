@@ -8,6 +8,7 @@ import { useChat, ChatStage } from '@/contexts/ChatContext';
 import { aiService, AITimeoutError, Passage } from '@/services/ai';
 import { getUserName, getUserId, clearOnboarding } from '@/services/storage';
 import { saveJournalEntry, updateJournalEntry, getJournalEntry, CreateJournalEntryParams, ConversationData } from '@/services/journal';
+import { buildCompanionTranscript } from '@/services/companion';
 import { supabase } from '@/services/supabase';
 import { resetEverything } from '@/services/debug';
 import { router } from 'expo-router';
@@ -27,16 +28,13 @@ const FigmaColors = {
 type AiCall =
   | { kind: 'clarify'; userInput: string }
   | { kind: 'voices'; userInput: string; clarification: string }
-  | { kind: 'more_voices'; userInput: string; clarification: string; context: string; exclude: string[] }
-  | { kind: 'acknowledgment'; userInput: string; voice: Passage; reflection: string }
-  | { kind: 'intent'; text: string };
+  // The companion's own words, from the conversation so far as text.
+  | { kind: 'reply'; transcript: string; shownThinkers: string[] };
 
 const AI_LOADING_TEXT: Record<AiCall['kind'], string> = {
   clarify: 'Thinking...',
   voices: 'Finding wisdom...',
-  more_voices: 'Finding more wisdom...',
-  acknowledgment: 'Reflecting...',
-  intent: 'Understanding...',
+  reply: 'Reflecting...',
 };
 
 // How long to wait for the "are the user's words stored?" check before giving up on it.
@@ -61,17 +59,17 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     submitUserInput,
     addClarifyingQuestion,
     submitUserResponse,
-    submitReflection,
     addUserMessage,
     setUserInput,
     setClarification,
     addReflectionAcknowledgment,
+    declineVoices,
+    addOfferedVoice,
     addVoicesIntro,
     showVoiceCards,
     selectVoice,
     seeAnotherVoice,
     setAvailableVoices,
-    prepareForMoreVoices,
     setLoading,
     setSaved,
     setStage,
@@ -324,28 +322,6 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     }
   };
 
-  // Build conversation context for fetching new voices
-  const buildConversationContext = (): string => {
-    const current = stateRef.current;
-    // Extract key user messages and reflections
-    const relevantMessages = current.messages
-      .filter(isTypedMessage)
-      .map(m => (m as { text: string }).text);
-
-    if (current.selectedVoice) {
-      return `User has engaged with wisdom from ${current.selectedVoice.thinker}. Their reflections: ${relevantMessages.slice(-3).join(' | ')}`;
-    }
-    return relevantMessages.slice(-3).join(' | ');
-  };
-
-  const moreVoicesCall = (): AiCall => ({
-    kind: 'more_voices',
-    userInput: stateRef.current.userInput,
-    clarification: stateRef.current.clarification,
-    context: buildConversationContext(),
-    exclude: stateRef.current.shownThinkers, // Exclude previously shown thinkers
-  });
-
   // Make the request and return what to do with the answer. Throws on any failure.
   const performAi = async (call: AiCall): Promise<() => void> => {
     switch (call.kind) {
@@ -362,38 +338,12 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
           showVoiceCards(response.passages);
         };
       }
-      case 'more_voices': {
-        const response = await aiService.getWisdomPassages(
-          call.userInput,
-          call.clarification,
-          call.context,
-          call.exclude
-        );
+      case 'reply': {
+        const reply = await aiService.getCompanionReply(call.transcript, call.shownThinkers);
         return () => {
-          // Collapse the current voice only now that there is something to show
-          // instead; if the request fails the conversation is left as it was.
-          prepareForMoreVoices();
-          setAvailableVoices(response.passages);
-          addShownThinkers(response.passages.map(p => p.thinker));
-          showVoiceCards(response.passages);
-        };
-      }
-      case 'acknowledgment': {
-        const response = await aiService.getReflectionAcknowledgment(
-          call.userInput,
-          call.voice,
-          call.reflection
-        );
-        return () => addReflectionAcknowledgment(response.acknowledgment);
-      }
-      case 'intent': {
-        const classification = await aiService.classifyIntent(call.text);
-        return () => {
-          if (classification.intent === 'wants_more_voices') {
-            runAi(moreVoicesCall());
-          } else {
-            submitReflection(call.text, { messageAlreadyAdded: true });
-          }
+          if (reply.text) addReflectionAcknowledgment(reply.text);
+          // Rarely, the companion brings one voice; it shows after its words.
+          if (reply.voice) addOfferedVoice(reply.voice);
         };
       }
     }
@@ -432,20 +382,14 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     } else if (state.stage === 'loading_voices') {
       runAi({ kind: 'voices', userInput: state.userInput, clarification: state.clarification });
     } else if (state.stage === 'generating_acknowledgment') {
-      const lastSelected = [...state.messages].reverse().find((m) => m.type === 'selected_voice');
-      const voice =
-        state.selectedVoice ?? (lastSelected?.type === 'selected_voice' ? lastSelected.voice : null);
-      if (voice) {
-        runAi({
-          kind: 'acknowledgment',
-          userInput: state.userInput,
-          voice,
-          reflection: state.clarification,
-        });
-      } else {
-        // Nothing to reflect on (an older saved conversation); let the user carry on.
-        setStage('reflection_acknowledged');
-      }
+      // The companion replies in its own words, with the whole conversation in
+      // front of it: the entry, the earlier answers, the voices shown, and
+      // whether one was chosen or none of them landed.
+      runAi({
+        kind: 'reply',
+        transcript: buildCompanionTranscript(state.messages, state.availableVoices),
+        shownThinkers: state.shownThinkers,
+      });
     }
   }, [state.stage]);
 
@@ -467,19 +411,8 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
         runAi({ ...call, clarification });
         break;
       }
-      case 'more_voices': {
-        const recent = [...stateRef.current.messages.filter(isTypedMessage).map((m) => (m as { text: string }).text), text];
-        runAi({ ...call, context: recent.slice(-3).join(' | ') });
-        break;
-      }
-      case 'acknowledgment': {
-        const reflection = join(call.reflection, text);
-        setClarification(reflection);
-        runAi({ ...call, reflection });
-        break;
-      }
-      case 'intent':
-        runAi({ kind: 'intent', text });
+      case 'reply':
+        runAi({ ...call, transcript: `${call.transcript}\n\nPerson: ${text}` });
         break;
     }
   };
@@ -498,22 +431,22 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
       submitUserInput(text);
       // Create initial journal entry for logged-in users
       initialEntryRef.current = createInitialEntry(text);
-    } else if (state.stage === 'awaiting_response') {
+    } else if (state.stage === 'awaiting_response' && state.shownThinkers.length === 0) {
       submitUserResponse(text);
-    } else if (state.stage === 'showing_voices') {
-      // User is asking about the cards or providing more context
-      // Treat as additional clarification and fetch new voices
-      submitUserResponse(text);
-    } else if (state.stage === 'voice_selected') {
-      // User is adding their reflections after selecting a voice
-      submitReflection(text);
-    } else if (state.stage === 'reflection_acknowledged') {
-      // Keep what the user wrote straight away, so it is shown and saved whatever
-      // the AI decides it means (previously a "more voices" message was dropped).
+    } else if (
+      // An older saved conversation can be waiting for an answer after voices
+      // were already shown; it joins the open conversation too.
+      state.stage === 'awaiting_response' ||
+      state.stage === 'showing_voices' ||
+      state.stage === 'voice_selected' ||
+      state.stage === 'reflection_acknowledged'
+    ) {
+      // Once the first voices have been shown, whatever the person writes (about
+      // the cards, a reflection on the one they chose, or anything else) gets a
+      // reply in the companion's own words. The stage change triggers it once
+      // the new message is in the conversation.
       addUserMessage(text);
-
-      // Use AI to classify user intent
-      runAi({ kind: 'intent', text });
+      setStage('generating_acknowledgment');
     }
   };
 
@@ -668,13 +601,11 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   };
 
   const handleNoneSelected = () => {
-    // Add a follow-up message asking what kind of wisdom they're looking for
-    addClarifyingQuestion(
-      "I understand.",
-      "What kind of wisdom are you looking for? Perhaps a different perspective or tradition?"
-    );
-    // Change stage back to awaiting_response so user can answer
-    setStage('awaiting_response');
+    // The cards stay on screen, so ignore a second tap once the companion has answered.
+    if (state.stage !== 'showing_voices') return;
+    // No fixed question and no new set of cards: the companion answers in its own
+    // words, knowing which voices were shown and what the person wrote before them.
+    declineVoices();
   };
 
   // Triple-tap for dev menu, also dismisses keyboard on tap
@@ -746,8 +677,8 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     if (aiFailure?.call.kind === 'voices') {
       return 'Share your thoughts...';
     }
-    if (aiFailure?.call.kind === 'acknowledgment') {
-      return 'Add your reflections...';
+    if (aiFailure?.call.kind === 'reply') {
+      return 'Share your thoughts...';
     }
     if (state.stage === 'awaiting_input') {
       return 'Share what\'s on your mind...';
@@ -762,7 +693,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
       return 'Add your reflections...';
     }
     if (state.stage === 'reflection_acknowledged') {
-      return 'Continue reflecting or see another voice...';
+      return 'Share your thoughts...';
     }
     return 'Type a message...';
   };
