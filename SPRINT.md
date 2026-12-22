@@ -11,7 +11,7 @@ Current: **Sprint 2d — Journal UX & Features**
 - [ ] Privacy Pledge page (Day One-style, plain language)
 - [ ] Data export feature
 - [ ] Multiple cards display on My Journals page — rethink layout
-- [ ] Ship a TestFlight build with the physical-keyboard send button fix (not in build 4)
+- [ ] Check on a phone that build 5 sends with a physical keyboard attached
 - [ ] Rethink the conversation after "None of these speak to me" (build 4 feedback: it asks what you want, then shows very similar cards regardless of the answer)
 - [ ] Redesign the "None of these speak to me" state (build 4 feedback: large empty gap between the box and the reply below it)
 - [ ] Decide on a dedicated email sender (Resend) for sign-up and password reset emails before inviting outside testers
@@ -81,6 +81,7 @@ Current: **Sprint 2d — Journal UX & Features**
 - [x] Decided on freemium with voice-based gating (2026-02-14)
 
 ### Sprint 2d: Journal UX & Features
+- [x] Ship TestFlight build 5 with the physical-keyboard send button fix (2026-12-21)
 - [x] Test password reset end to end from TestFlight build 4: real email, link opens the app, new password saved (2026-12-21)
 - [x] Delete individual journal entries from the UI (2026-12-21)
 - [x] Fix: follow-ups to initial voice card not being saved (bug) (2026-12-21)
