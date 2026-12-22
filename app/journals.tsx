@@ -290,6 +290,7 @@ export default function JournalsScreen() {
 
         <Pressable
           onPress={handleOpenProfile}
+          hitSlop={6}
           style={({ pressed }) => [
             styles.profileButton,
             { opacity: pressed ? 0.8 : 1 },

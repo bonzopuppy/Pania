@@ -1,6 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 import { ScrollView, View, Text, StyleSheet, Keyboard, Pressable, Platform } from 'react-native';
-import { Spacing, Fonts } from '@/constants/theme';
+import { Spacing, Fonts, Typography } from '@/constants/theme';
 import { ChatMessage } from '@/contexts/ChatContext';
 import { Passage } from '@/services/ai';
 import ChatBubble from './ChatBubble';
@@ -172,12 +172,12 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.md,
   },
   followUpLabel: {
-    fontSize: 16,
-    lineHeight: 21.6,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
     marginBottom: 4,
   },
   followUpText: {
-    fontSize: 16,
-    lineHeight: 21.6,
+    fontSize: Typography.reading.fontSize,
+    lineHeight: Typography.reading.lineHeight,
   },
 });

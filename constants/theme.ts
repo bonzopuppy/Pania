@@ -123,6 +123,21 @@ export const Typography = {
     fontSize: 16,
     lineHeight: 24,
   },
+  // Reading text in the chat: replies, your own messages, voice card text.
+  reading: {
+    fontSize: 17,
+    lineHeight: 26,
+  },
+  // Serif quotes inside voice cards.
+  readingQuote: {
+    fontSize: 17,
+    lineHeight: 24,
+  },
+  // Small supporting labels in the chat (who a voice is, where a quote is from).
+  readingLabel: {
+    fontSize: 13,
+    lineHeight: 17,
+  },
   button: {
     fontSize: 16,
     lineHeight: 20,
