@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { ScrollView, View, Text, StyleSheet, Keyboard, Pressable, Platform } from 'react-native';
 import { Spacing, Fonts, Typography } from '@/constants/theme';
 import { ChatMessage } from '@/contexts/ChatContext';
@@ -54,6 +54,82 @@ export default function ChatMessageList({
 }: ChatMessageListProps) {
   const fonts = Fonts;
   const scrollViewRef = useRef<ScrollView>(null);
+  const wrapperRef = useRef<View>(null);
+
+  // Keeping the chat clear of the keyboard (iOS). We used to let the list
+  // follow the keyboard by itself, but it shifted by whatever the phone
+  // reported on every keyboard announcement, and on a real phone those can
+  // arrive with each keystroke, so the chat crept up behind the text box.
+  // Instead we work out how much of the list the keyboard actually covers and
+  // move only when that amount changes. The same announcement repeated any
+  // number of times now does nothing.
+  const [keyboardTop, setKeyboardTop] = useState<number | null>(null);
+  const [listBottom, setListBottom] = useState<number | null>(null);
+  // Where the list ends when no keyboard is showing. The list itself changes
+  // size behind the keyboard (the text box under it grows and shrinks), which
+  // must not move what the person is reading, so the shift is measured from
+  // this resting position.
+  const [restingBottom, setRestingBottom] = useState<number | null>(null);
+  // Room to leave at the end of the list so its last lines can clear the keyboard.
+  const keyboardOverlap =
+    keyboardTop !== null && listBottom !== null
+      ? Math.max(0, Math.round(listBottom - keyboardTop))
+      : 0;
+  // How far the chat should sit above its resting place.
+  const keyboardShift =
+    keyboardTop !== null && restingBottom !== null
+      ? Math.max(0, Math.round(restingBottom - keyboardTop))
+      : 0;
+  const previousShiftRef = useRef(0);
+  const scrollOffsetRef = useRef(0);
+  const contentHeightRef = useRef(0);
+  const listHeightRef = useRef(0);
+  const keyboardTopRef = useRef<number | null>(null);
+  const pendingMoveRef = useRef<{ to: number; at: number } | null>(null);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    const changeSub = Keyboard.addListener('keyboardWillChangeFrame', (event) => {
+      keyboardTopRef.current = event.endCoordinates.screenY;
+      setKeyboardTop(event.endCoordinates.screenY);
+    });
+    const hideSub = Keyboard.addListener('keyboardWillHide', () => {
+      keyboardTopRef.current = null;
+      setKeyboardTop(null);
+    });
+    return () => {
+      changeSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    const change = keyboardShift - previousShiftRef.current;
+    previousShiftRef.current = keyboardShift;
+    if (change === 0) return;
+    // Move the chat by exactly the amount the covered area changed, so what
+    // the person was reading stays in the same place above the keyboard.
+    const furthest = Math.max(
+      0,
+      contentHeightRef.current + keyboardOverlap - listHeightRef.current
+    );
+    // If we started moving a moment ago, the list is still on its way there:
+    // measure from where it is heading, not from where it happens to be.
+    const recentMove = pendingMoveRef.current;
+    const from =
+      recentMove && Date.now() - recentMove.at < 500 ? recentMove.to : scrollOffsetRef.current;
+    const target = Math.min(furthest, Math.max(0, from + change));
+    pendingMoveRef.current = { to: target, at: Date.now() };
+    scrollViewRef.current?.scrollTo({ y: target, animated: true });
+  }, [keyboardShift, keyboardOverlap]);
+
+  const measureList = () => {
+    wrapperRef.current?.measureInWindow((_x, y, _width, height) => {
+      listHeightRef.current = height;
+      setListBottom(y + height);
+      if (keyboardTopRef.current === null) setRestingBottom(y + height);
+    });
+  };
 
   // Auto-scroll to bottom when new messages arrive or skeleton cards appear
   useEffect(() => {
@@ -146,6 +222,7 @@ export default function ChatMessageList({
   };
 
   return (
+    <View ref={wrapperRef} style={styles.scrollView} onLayout={measureList}>
     <ScrollView
       ref={scrollViewRef}
       style={styles.scrollView}
@@ -156,7 +233,15 @@ export default function ChatMessageList({
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+      contentInset={{ bottom: keyboardOverlap }}
+      scrollIndicatorInsets={{ bottom: keyboardOverlap }}
+      scrollEventThrottle={16}
+      onScroll={(event) => {
+        scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+      }}
+      onContentSizeChange={(_width, height) => {
+        contentHeightRef.current = height;
+      }}
     >
       {messages.map((message, index) => renderMessage(message, index))}
       {arrivingReply && (
@@ -170,6 +255,7 @@ export default function ChatMessageList({
         <VoiceCardsRow skeleton />
       )}
     </ScrollView>
+    </View>
   );
 }
 
