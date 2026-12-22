@@ -7,6 +7,7 @@ import ChatBubble from './ChatBubble';
 import VoiceCardsRow from './VoiceCardsRow';
 import ExpandedVoice from './ExpandedVoice';
 import PromptChips from './PromptChips';
+import ArrivingReply, { ArrivingReplySource } from './ArrivingReply';
 
 const FigmaColors = {
   text: '#282621',
@@ -28,6 +29,9 @@ interface ChatMessageListProps {
   bottomInset?: number;
   /** True when the voice cards could not be loaded: the grey placeholders must go. */
   hideSkeleton?: boolean;
+  /** Set while the companion's reply is being written; it shows below the messages. */
+  arrivingReply?: ArrivingReplySource | null;
+  onArrivingReplySettled?: () => void;
 }
 
 export default function ChatMessageList({
@@ -45,6 +49,8 @@ export default function ChatMessageList({
   isSaved = false,
   bottomInset = 0,
   hideSkeleton = false,
+  arrivingReply = null,
+  onArrivingReplySettled,
 }: ChatMessageListProps) {
   const fonts = Fonts;
   const scrollViewRef = useRef<ScrollView>(null);
@@ -153,6 +159,13 @@ export default function ChatMessageList({
       automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
     >
       {messages.map((message, index) => renderMessage(message, index))}
+      {arrivingReply && (
+        <ArrivingReply
+          source={arrivingReply}
+          onSettled={() => onArrivingReplySettled?.()}
+          onGrow={() => scrollViewRef.current?.scrollToEnd({ animated: true })}
+        />
+      )}
       {stage === 'loading_voices' && !hideSkeleton && (
         <VoiceCardsRow skeleton />
       )}
