@@ -1,8 +1,16 @@
 /**
  * Client-Side Encryption Service
  * AES-256-GCM encryption for sensitive journal entry fields.
- * Key is stored in expo-secure-store (iOS Keychain / Android Keystore)
- * or localStorage as a web fallback.
+ *
+ * Where the key lives:
+ * - iPhone: one key per account, in the person's iCloud Keychain (through our
+ *   own small module, modules/pania-key-backup). iOS syncs it to their other
+ *   Apple devices, so a new or restored iPhone can read existing entries.
+ *   Pania's servers never hold it.
+ * - Android and web: unchanged. One key per device in expo-secure-store
+ *   (Android Keystore) or localStorage (web), created when first needed.
+ *
+ * The decisions about which key an account gets are in services/keyVault.ts.
  */
 
 // @ts-ignore — @noble/ciphers uses subpath exports
@@ -11,66 +19,235 @@ import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
+import PaniaKeyBackup from '@/modules/pania-key-backup';
+import { looksEncrypted } from './entryDecryption';
+import { deleteAccountKey, KeyStore, resolveAccountKey } from './keyVault';
+import { supabase } from './supabase';
+
+export { looksEncrypted };
+
 function randomBytes(length: number): Uint8Array {
   const bytes = new Uint8Array(length);
   Crypto.getRandomValues(bytes);
   return bytes;
 }
 
-const ENCRYPTION_KEY_STORAGE = 'pania_encryption_key';
+/** The single per-device key from before per-account keys ("legacy"). */
+const LEGACY_KEY_STORAGE = 'pania_encryption_key';
 const NONCE_LENGTH = 12; // 96 bits for AES-GCM
 
 // Check if we're in a browser environment
 const isBrowser = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
 
-let cachedKey: Uint8Array | null = null;
+/**
+ * Per-account keys in iCloud Keychain are used on iPhone builds that contain
+ * our native module. Everywhere else (Android, web, Expo Go) the app keeps
+ * the single per-device key, exactly as before.
+ */
+const usesAccountKeys = Platform.OS === 'ios' && PaniaKeyBackup != null;
+
+if (Platform.OS === 'ios' && !usesAccountKeys) {
+  console.warn('Key backup module not found in this build: the encryption key stays on this device only.');
+}
 
 /**
- * Get or create the 256-bit encryption key.
- * Stored in expo-secure-store (native) or localStorage (web fallback).
+ * Where the signed-in account stands with its encryption key on this device.
+ * - `ready`: entries can be read and written.
+ * - `key-missing`: the account has encrypted entries and this device has no
+ *   key that opens them (for example a new iPhone before iCloud Keychain has
+ *   delivered the key, or with iCloud Keychain turned off). Entries cannot be
+ *   read and nothing new is saved. Asking again later may return `ready`.
+ * - `unverified`: no key here, and the server could not be reached to check
+ *   whether the account has entries. Nothing is saved; ask again later.
+ * - `signed-out`: nobody is signed in, so there is no account to hold a key.
  */
-export async function getOrCreateEncryptionKey(): Promise<Uint8Array> {
-  if (cachedKey) return cachedKey;
+export type EncryptionKeyState = 'ready' | 'key-missing' | 'unverified' | 'signed-out';
 
-  // Try to load existing key
-  let storedKeyHex: string | null = null;
+/** Thrown by encryptField / decryptField when the key is not available. */
+export class EncryptionKeyUnavailableError extends Error {
+  state: Exclude<EncryptionKeyState, 'ready'>;
 
+  constructor(state: Exclude<EncryptionKeyState, 'ready'>) {
+    super(`Encryption key unavailable (${state})`);
+    this.name = 'EncryptionKeyUnavailableError';
+    this.state = state;
+  }
+}
+
+type KeyLookup =
+  | { state: 'ready'; key: Uint8Array }
+  | { state: Exclude<EncryptionKeyState, 'ready'> };
+
+// Only a usable key is remembered. Every other state is looked up afresh, so
+// the app recovers by itself once the key arrives from iCloud Keychain.
+let cached: { owner: string; key: Uint8Array } | null = null;
+let inFlight: { owner: string; promise: Promise<KeyLookup> } | null = null;
+let lastState: EncryptionKeyState | null = null;
+const stateListeners = new Set<(state: EncryptionKeyState) => void>();
+
+const DEVICE_OWNER = '(device)';
+
+function report(state: EncryptionKeyState) {
+  if (state === lastState) return;
+  lastState = state;
+  stateListeners.forEach((listener) => listener(state));
+}
+
+/**
+ * Be told when the key state changes (for a screen that explains
+ * `key-missing`). Returns a function that stops the notifications.
+ */
+export function subscribeToEncryptionKeyState(listener: (state: EncryptionKeyState) => void): () => void {
+  stateListeners.add(listener);
+  return () => {
+    stateListeners.delete(listener);
+  };
+}
+
+// --- Legacy (per-device) key ---
+
+async function readLegacyKey(): Promise<string | null> {
   if (Platform.OS === 'web') {
-    if (isBrowser) {
-      storedKeyHex = window.localStorage.getItem(ENCRYPTION_KEY_STORAGE);
-    }
-  } else {
-    storedKeyHex = await SecureStore.getItemAsync(ENCRYPTION_KEY_STORAGE);
+    return isBrowser ? window.localStorage.getItem(LEGACY_KEY_STORAGE) : null;
   }
+  return SecureStore.getItemAsync(LEGACY_KEY_STORAGE);
+}
 
-  if (storedKeyHex) {
-    const key = hexToBytes(storedKeyHex);
-    cachedKey = key;
-    return key;
+async function removeLegacyKey(): Promise<void> {
+  if (Platform.OS === 'web') {
+    if (isBrowser) window.localStorage.removeItem(LEGACY_KEY_STORAGE);
+    return;
   }
+  await SecureStore.deleteItemAsync(LEGACY_KEY_STORAGE);
+}
 
-  // Generate new 256-bit key
+/** Android and web: the device key, created on first use. Today's behaviour. */
+async function getOrCreateDeviceKey(): Promise<Uint8Array> {
+  const storedKeyHex = await readLegacyKey();
+  if (storedKeyHex) return hexToBytes(storedKeyHex);
+
   const newKey = randomBytes(32);
   const newKeyHex = bytesToHex(newKey);
 
   if (Platform.OS === 'web') {
-    if (isBrowser) {
-      window.localStorage.setItem(ENCRYPTION_KEY_STORAGE, newKeyHex);
-    }
+    if (isBrowser) window.localStorage.setItem(LEGACY_KEY_STORAGE, newKeyHex);
   } else {
-    await SecureStore.setItemAsync(ENCRYPTION_KEY_STORAGE, newKeyHex);
+    await SecureStore.setItemAsync(LEGACY_KEY_STORAGE, newKeyHex);
   }
-
-  cachedKey = newKey;
   return newKey;
 }
 
+// --- Per-account key (iPhone) ---
+
+const iCloudKeychainStore: KeyStore = {
+  get: (name) => PaniaKeyBackup!.getItem(name),
+  add: (name, value) => PaniaKeyBackup!.addItem(name, value),
+  remove: (name) => PaniaKeyBackup!.deleteItem(name),
+};
+
 /**
- * Encrypt a plaintext string. Returns a base64-encoded string
- * containing the nonce + ciphertext.
+ * One encrypted value from the account's newest entries, or null when it has
+ * none. Throws when the server cannot be asked.
  */
-export async function encryptField(plaintext: string): Promise<string> {
-  const key = await getOrCreateEncryptionKey();
+async function fetchEncryptedSample(userId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .select('user_input')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(5);
+
+  if (error) throw new Error(error.message);
+
+  for (const row of data || []) {
+    const value = (row as { user_input?: unknown }).user_input;
+    if (typeof value === 'string' && looksEncrypted(value)) return value;
+  }
+  return null;
+}
+
+function canDecrypt(keyHex: string, sample: string): boolean {
+  try {
+    decryptWithKey(hexToBytes(keyHex), sample);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function currentUserId(): Promise<string | null> {
+  const { data } = await supabase.auth.getSession();
+  return data.session?.user.id ?? null;
+}
+
+async function lookUpKey(): Promise<KeyLookup> {
+  if (!usesAccountKeys) {
+    if (cached?.owner === DEVICE_OWNER) return { state: 'ready', key: cached.key };
+    const key = await getOrCreateDeviceKey();
+    cached = { owner: DEVICE_OWNER, key };
+    return { state: 'ready', key };
+  }
+
+  const userId = await currentUserId();
+  if (!userId) return { state: 'signed-out' };
+  if (cached?.owner === userId) return { state: 'ready', key: cached.key };
+
+  // Several entries are decrypted at once; let them share one lookup.
+  if (inFlight?.owner === userId) return inFlight.promise;
+
+  const promise = (async (): Promise<KeyLookup> => {
+    const result = await resolveAccountKey({
+      userId,
+      accountStore: iCloudKeychainStore,
+      readLegacyKey,
+      fetchEncryptedSample: () => fetchEncryptedSample(userId),
+      canDecrypt,
+      generateKeyHex: () => bytesToHex(randomBytes(32)),
+    });
+
+    if (result.state !== 'ready') {
+      if (result.state === 'unverified') console.warn('Encryption key not available:', result.reason);
+      return { state: result.state };
+    }
+
+    const key = hexToBytes(result.keyHex);
+    cached = { owner: userId, key };
+    return { state: 'ready', key };
+  })();
+
+  inFlight = { owner: userId, promise };
+  try {
+    return await promise;
+  } finally {
+    if (inFlight?.promise === promise) inFlight = null;
+  }
+}
+
+async function requireKey(): Promise<Uint8Array> {
+  const lookup = await lookUpKey();
+  report(lookup.state);
+  if (lookup.state !== 'ready') throw new EncryptionKeyUnavailableError(lookup.state);
+  return lookup.key;
+}
+
+/**
+ * Where the signed-in account stands with its key on this device. Safe to
+ * call as often as needed; anything other than `ready` is checked afresh.
+ */
+export async function getEncryptionKeyState(): Promise<EncryptionKeyState> {
+  const lookup = await lookUpKey();
+  report(lookup.state);
+  return lookup.state;
+}
+
+/** Forget the key held in memory (on sign-out). The stored key is untouched. */
+export function clearEncryptionKeyCache(): void {
+  cached = null;
+  inFlight = null;
+  lastState = null;
+}
+
+function encryptWithKey(key: Uint8Array, plaintext: string): string {
   const nonce = randomBytes(NONCE_LENGTH);
   const aes = gcm(key, nonce);
   const encoded = new TextEncoder().encode(plaintext);
@@ -84,11 +261,7 @@ export async function encryptField(plaintext: string): Promise<string> {
   return bytesToBase64(combined);
 }
 
-/**
- * Decrypt a base64-encoded encrypted string back to plaintext.
- */
-export async function decryptField(encrypted: string): Promise<string> {
-  const key = await getOrCreateEncryptionKey();
+function decryptWithKey(key: Uint8Array, encrypted: string): string {
   const combined = base64ToBytes(encrypted);
 
   const nonce = combined.slice(0, NONCE_LENGTH);
@@ -101,29 +274,45 @@ export async function decryptField(encrypted: string): Promise<string> {
 }
 
 /**
- * Delete the encryption key. Call on account deletion.
- * WARNING: This makes all encrypted data permanently unrecoverable.
+ * Encrypt a plaintext string. Returns a base64-encoded string
+ * containing the nonce + ciphertext.
+ * Throws EncryptionKeyUnavailableError when there is no key to write under.
  */
-export async function deleteEncryptionKey(): Promise<void> {
-  cachedKey = null;
-  if (Platform.OS === 'web') {
-    if (isBrowser) {
-      window.localStorage.removeItem(ENCRYPTION_KEY_STORAGE);
-    }
-  } else {
-    await SecureStore.deleteItemAsync(ENCRYPTION_KEY_STORAGE);
-  }
+export async function encryptField(plaintext: string): Promise<string> {
+  return encryptWithKey(await requireKey(), plaintext);
 }
 
 /**
- * Heuristic to check if a value looks like it's encrypted (base64).
- * Used for backward compatibility with old unencrypted entries.
+ * Decrypt a base64-encoded encrypted string back to plaintext.
+ * Throws when the key is unavailable or does not open the value.
  */
-export function looksEncrypted(value: string): boolean {
-  // Encrypted values are base64 and at least nonce (12 bytes) + some ciphertext
-  // Base64 of 12+ bytes = at least 16 chars, all base64 chars
-  if (value.length < 16) return false;
-  return /^[A-Za-z0-9+/]+=*$/.test(value);
+export async function decryptField(encrypted: string): Promise<string> {
+  return decryptWithKey(await requireKey(), encrypted);
+}
+
+/**
+ * Delete the encryption key. Call on account deletion.
+ * On iPhone this removes the account's key from iCloud Keychain as well, and
+ * so from the person's other devices.
+ * WARNING: This makes all encrypted data permanently unrecoverable.
+ */
+export async function deleteEncryptionKey(userId?: string): Promise<void> {
+  clearEncryptionKeyCache();
+
+  if (!usesAccountKeys) {
+    await removeLegacyKey();
+    return;
+  }
+
+  const accountId = userId ?? (await currentUserId());
+  if (!accountId) return;
+
+  await deleteAccountKey({
+    userId: accountId,
+    accountStore: iCloudKeychainStore,
+    readLegacyKey,
+    removeLegacyKey,
+  });
 }
 
 // --- Helpers ---

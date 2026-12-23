@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import { setUserId, clearUserId, getUserName, getUserId, setUserName, setOnboarded, clearOnboarding } from './storage';
-import { deleteEncryptionKey } from './encryption';
+import { clearEncryptionKeyCache, deleteEncryptionKey } from './encryption';
 import * as WebBrowser from 'expo-web-browser';
 import { makeRedirectUri } from 'expo-auth-session';
 import * as Linking from 'expo-linking';
@@ -101,6 +101,8 @@ export async function signOut(): Promise<{ error: Error | null }> {
     const { error } = await supabase.auth.signOut();
     // Clear auth session but keep name/onboarding status for returning users
     await clearUserId();
+    // Drop the key held in memory; the stored key stays for the next sign-in
+    clearEncryptionKeyCache();
 
     if (error) {
       return { error };
@@ -416,8 +418,9 @@ export async function deleteAccount(): Promise<{ error: Error | null }> {
       console.error('Failed to delete profile:', profileError);
     }
 
-    // Delete encryption key (makes encrypted data unrecoverable)
-    await deleteEncryptionKey();
+    // Delete this account's encryption key, including the copy in iCloud
+    // Keychain (makes encrypted data unrecoverable)
+    await deleteEncryptionKey(userId);
 
     // Sign out and clear local data
     await supabase.auth.signOut();
