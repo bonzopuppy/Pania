@@ -67,9 +67,11 @@ const FigmaColors = {
 interface ChatBubbleProps {
   message: ChatMessage;
   userName?: string | null;
+  /** Greeting only: shown between the greeting and "What's on your mind?". */
+  belowGreeting?: React.ReactNode;
 }
 
-export default function ChatBubble({ message, userName }: ChatBubbleProps) {
+export default function ChatBubble({ message, userName, belowGreeting }: ChatBubbleProps) {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = Colors[colorScheme];
   const fonts = Fonts;
@@ -112,6 +114,7 @@ export default function ChatBubble({ message, userName }: ChatBubbleProps) {
         <Text
           style={[
             styles.greetingText,
+            belowGreeting ? styles.greetingTextAboveNotice : null,
             {
               color: FigmaColors.text,
               fontFamily: fonts?.serif,
@@ -120,6 +123,7 @@ export default function ChatBubble({ message, userName }: ChatBubbleProps) {
         >
           {message.text}
         </Text>
+        {belowGreeting ? <View style={styles.belowGreeting}>{belowGreeting}</View> : null}
         <View style={styles.questionRow}>
           <MiniPattern width={24} height={24} />
           <Text
@@ -260,6 +264,13 @@ const styles = StyleSheet.create({
     fontSize: 32,
     lineHeight: 40,
     marginBottom: Spacing.md,
+  },
+  // Figma ("Conversation, standing notice"): 24 above and below the notice
+  greetingTextAboveNotice: {
+    marginBottom: Spacing.lg,
+  },
+  belowGreeting: {
+    marginBottom: Spacing.lg,
   },
   questionRow: {
     flexDirection: 'row',

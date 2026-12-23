@@ -9,7 +9,8 @@ import Security
  the same Apple account with iCloud Keychain turned on. With iCloud Keychain
  off the item simply stays on this device. Pania's servers never see it.
 
- Deliberately tiny: read one item, add one item, delete one item. There is no
+ Deliberately tiny: read one item, add one item, delete one item, and list the
+ names of the items. There is no
  "overwrite": replacing a key would make everything written under the old one
  unreadable, so `addItem` refuses when an item already exists.
  */
@@ -53,6 +54,33 @@ public final class PaniaKeyBackupModule: Module {
         return true
       case errSecDuplicateItem:
         return false
+      default:
+        throw KeychainException(status)
+      }
+    }
+
+    // The names of this app's items that start with the given text. Names
+    // only; values are read one at a time with getItem.
+    AsyncFunction("listAccounts") { (prefix: String) -> [String] in
+      let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: Self.service,
+        kSecAttrSynchronizable as String: kCFBooleanTrue as Any,
+        kSecMatchLimit as String: kSecMatchLimitAll,
+        kSecReturnAttributes as String: kCFBooleanTrue as Any
+      ]
+
+      var result: CFTypeRef?
+      let status = SecItemCopyMatching(query as CFDictionary, &result)
+
+      switch status {
+      case errSecSuccess:
+        let items = result as? [[String: Any]] ?? []
+        return items
+          .compactMap { $0[kSecAttrAccount as String] as? String }
+          .filter { $0.hasPrefix(prefix) }
+      case errSecItemNotFound:
+        return []
       default:
         throw KeychainException(status)
       }

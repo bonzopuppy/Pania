@@ -14,6 +14,8 @@ export type PaniaKeyBackupNativeModule = {
   addItem(account: string, value: string): Promise<boolean>;
   /** Removes the item here and from iCloud Keychain. */
   deleteItem(account: string): Promise<void>;
+  /** The names of the stored items that start with `prefix`. */
+  listAccounts(prefix: string): Promise<string[]>;
 };
 
 const PaniaKeyBackup = requireOptionalNativeModule<PaniaKeyBackupNativeModule>('PaniaKeyBackup');

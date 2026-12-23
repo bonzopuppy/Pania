@@ -18,7 +18,15 @@ const CardColors = {
   textMuted: '#9A948C',
   buttonPrimary: '#6B635A',
   backgroundInput: '#FFFDFA',
+  // The primary text at 60%, for lines that stand in for words we cannot show
+  textQuiet: 'rgba(40, 38, 33, 0.6)',
 };
+
+// Figma: Pania file, "App: decisions", "Phone can't read earlier entries:
+// options (draft by Claude)". Shown in place of the person's own words, and of
+// the companion's, when this phone cannot open the entry.
+const CANT_BE_SHOWN = "Can't be shown on this phone";
+const CONVERSATION_CANT_BE_SHOWN = "This conversation can't be shown on this phone.";
 
 // "9:41 AM" in the device's local time
 function formatEntryTime(dateString: string): string {
@@ -46,6 +54,9 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
   const [showDeleteModal, setShowDeleteModal] = useState(false);
 
   const isComplete = !!entry.thinker;
+  // This phone could not open the entry's private words. The voice is not
+  // private text, so it still shows.
+  const unreadable = !!entry.unreadable;
   const traditionColors = isComplete
     ? Palette.traditions[(entry.tradition as Tradition) || 'stoicism'] || Palette.traditions.stoicism
     : { primary: CardColors.textMuted, light: CardColors.backgroundInput };
@@ -206,17 +217,32 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
                 style={[
                   styles.promptText,
                   {
-                    color: CardColors.text,
+                    color: unreadable ? CardColors.textQuiet : CardColors.text,
                     fontFamily: fonts?.sansMedium,
                   },
                 ]}
                 numberOfLines={2}
               >
-                {entry.user_input}
+                {unreadable ? CANT_BE_SHOWN : entry.user_input}
               </Text>
             </View>
 
-            {companionLastWords ? (
+            {unreadable ? (
+            /* The companion's words are private too */
+            <View style={styles.thinkerContainer}>
+              <Text
+                style={[
+                  styles.companionWords,
+                  {
+                    color: CardColors.textQuiet,
+                    fontFamily: fonts?.sansMedium,
+                  },
+                ]}
+              >
+                {CONVERSATION_CANT_BE_SHOWN}
+              </Text>
+            </View>
+            ) : companionLastWords ? (
             /* The companion's last words, in place of a chosen voice */
             <View style={styles.thinkerContainer}>
               <Text
@@ -305,13 +331,13 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
               style={[
                 styles.promptText,
                 {
-                  color: CardColors.text,
+                  color: unreadable ? CardColors.textQuiet : CardColors.text,
                   fontFamily: fonts?.sansMedium,
                 },
               ]}
               numberOfLines={2}
             >
-              {entry.user_input}
+              {unreadable ? CANT_BE_SHOWN : entry.user_input}
             </Text>
           </View>
 

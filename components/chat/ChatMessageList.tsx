@@ -36,6 +36,11 @@ interface ChatMessageListProps {
   /** Set while the companion's reply is being written; it shows below the messages. */
   arrivingReply?: ArrivingReplySource | null;
   onArrivingReplySettled?: () => void;
+  /**
+   * The standing "this conversation won't be saved" notice. It sits under the
+   * greeting, or at the very top when the conversation has no greeting.
+   */
+  notice?: React.ReactNode;
 }
 
 export default function ChatMessageList({
@@ -57,6 +62,7 @@ export default function ChatMessageList({
   hideSkeleton = false,
   arrivingReply = null,
   onArrivingReplySettled,
+  notice = null,
 }: ChatMessageListProps) {
   const fonts = Fonts;
   const scrollViewRef = useRef<ScrollView>(null);
@@ -222,7 +228,7 @@ export default function ChatMessageList({
     if (message.type === 'greeting' && onSelectPrompt) {
       return (
         <View key={message.id}>
-          <ChatBubble message={message} userName={userName} />
+          <ChatBubble message={message} userName={userName} belowGreeting={index === 0 ? notice : null} />
           <PromptChips onSelect={onSelectPrompt} visible={showPromptChips} />
         </View>
       );
@@ -265,6 +271,7 @@ export default function ChatMessageList({
         contentHeightRef.current = height;
       }}
     >
+      {notice && messages[0]?.type !== 'greeting' ? <View style={styles.noticeAtTop}>{notice}</View> : null}
       {messages.map((message, index) => renderMessage(message, index))}
       {arrivingReply && (
         <ArrivingReply
@@ -288,6 +295,9 @@ const styles = StyleSheet.create({
   contentContainer: {
     paddingTop: Spacing.xxl,
     paddingHorizontal: Spacing.lg,
+  },
+  noticeAtTop: {
+    marginBottom: Spacing.lg,
   },
   followUpContainer: {
     marginHorizontal: Spacing.md,
