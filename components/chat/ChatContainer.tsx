@@ -97,6 +97,9 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   // the finished reply joins the conversation only once it has fully arrived.
   const [arrivingReply, setArrivingReply] = useState<ArrivingReplySource | null>(null);
   const replySettledRef = useRef<(() => void) | null>(null);
+  // After "None of these speak to me" the voice cards fold down to one quiet
+  // line. This is true while the person has asked to see them again.
+  const [voicesShownAgain, setVoicesShownAgain] = useState(false);
 
   // Latest state for code that runs after an await, where the values captured when
   // the function started may be out of date.
@@ -485,6 +488,10 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   };
 
   const handleSelectVoice = (voice: Passage) => {
+    // The cards can be brought back while the companion is still writing its
+    // reply. Choosing one then would put the voice above a reply that was
+    // written about none of them landing, so wait until the reply is in.
+    if (state.stage === 'generating_acknowledgment') return;
     selectVoice(voice);
     // Auto-save when selecting a voice (if logged in)
     handleAutoSave(voice);
@@ -635,12 +642,24 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   };
 
   const handleNoneSelected = () => {
-    // The cards stay on screen, so ignore a second tap once the companion has answered.
+    // Either way the cards fold down to the quiet line.
+    setVoicesShownAgain(false);
+    // The person brought the cards back for another look and is setting them
+    // aside again: the companion has already answered that, so nothing is sent.
     if (state.stage !== 'showing_voices') return;
     // No fixed question and no new set of cards: the companion answers in its own
     // words, knowing which voices were shown and what the person wrote before them.
     declineVoices();
   };
+
+  // The cards are folded once they have been set aside, until "Show again".
+  // Only a "None of these" that came after the cards on screen counts: cards
+  // brought back by "See another voice" start out open.
+  const voiceCardsIndex = state.messages.findIndex((m) => m.type === 'voice_cards');
+  const voicesSetAside =
+    voiceCardsIndex !== -1 &&
+    state.messages.some((m, index) => index > voiceCardsIndex && m.type === 'voices_declined');
+  const voicesFolded = voicesSetAside && !voicesShownAgain;
 
   // Triple-tap for dev menu, also dismisses keyboard on tap
   const handleGreetingPress = () => {
@@ -872,6 +891,8 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
           onSave={handleSave}
           onSelectPrompt={handlePromptSelect}
           onNoneSelected={handleNoneSelected}
+          voicesFolded={voicesFolded}
+          onShowVoicesAgain={() => setVoicesShownAgain(true)}
           onBackgroundPress={handleGreetingPress}
           showPromptChips={showPromptChips}
           isSaving={isSaving}
