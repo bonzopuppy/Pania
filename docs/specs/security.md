@@ -38,7 +38,8 @@ Your journal is yours. We can't read it, we don't sell it, and AI doesn't train 
 
 ### Near-Term
 - ~~**Rotate the Anthropic API key**~~ — Done. Old exposed key revoked, new key set via Supabase secrets only.
-- **Cloud encryption key backup** — right now, key loss = data loss. We need iCloud Keychain sync (iOS) and Google encrypted backup (Android) so users don't lose entries when they switch devices.
+- **Cloud encryption key backup** — right now, key loss = data loss. We need iCloud Keychain sync (iOS) and Google encrypted backup (Android) so users don't lose entries when they switch devices. As of 2026-12-23 this is the first item of Stage 2 (see below).
+- **Companion memory (decided 2026-12-23)** — when the companion starts remembering (Stage 2), what it remembers is encrypted on the device like journal entries, so we still cannot read it. The key is backed up to the person's own iCloud or Google account, never to us. Key backup ships before any memory feature. Moving between iPhone and Android would need a recovery phrase; that is deferred.
 - **Privacy Pledge page** — Day One-style plain language page in the app: "your entries are yours, we can't read them, we don't sell data, AI doesn't train on your data, delete means delete."
 - **Data export** — let users export all their data regardless of subscription status.
 - **Handle unauthenticated AI calls gracefully** — AI now requires auth. Show a signup prompt instead of a cryptic error when logged-out users try to chat.
