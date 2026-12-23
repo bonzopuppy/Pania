@@ -5,6 +5,7 @@ import { ChatMessage } from '@/contexts/ChatContext';
 import { Passage } from '@/services/ai';
 import ChatBubble from './ChatBubble';
 import VoiceCardsRow from './VoiceCardsRow';
+import VoicesSetAsideLine from './VoicesSetAsideLine';
 import ExpandedVoice from './ExpandedVoice';
 import PromptChips from './PromptChips';
 import ArrivingReply, { ArrivingReplySource } from './ArrivingReply';
@@ -22,6 +23,9 @@ interface ChatMessageListProps {
   onSave: () => void;
   onSelectPrompt?: (prompt: string) => void;
   onNoneSelected?: () => void;
+  /** True once the person has set the voice cards aside: one quiet line stands in for them. */
+  voicesFolded?: boolean;
+  onShowVoicesAgain?: () => void;
   onBackgroundPress?: () => void;
   showPromptChips?: boolean;
   isSaving?: boolean;
@@ -43,6 +47,8 @@ export default function ChatMessageList({
   onSave,
   onSelectPrompt,
   onNoneSelected,
+  voicesFolded = false,
+  onShowVoicesAgain,
   onBackgroundPress,
   showPromptChips = false,
   isSaving = false,
@@ -141,6 +147,12 @@ export default function ChatMessageList({
   const renderMessage = (message: ChatMessage, index: number) => {
     // Handle voice_cards specially
     if (message.type === 'voice_cards') {
+      // Set aside with "None of these speak to me": the cards and their heading
+      // fold away and one quiet line stands in their place (Figma: "None of
+      // these - B"). "Show again" brings the same cards back right here.
+      if (voicesFolded) {
+        return <VoicesSetAsideLine key={message.id} onShowAgain={() => onShowVoicesAgain?.()} />;
+      }
       return (
         <VoiceCardsRow
           key={message.id}
@@ -194,6 +206,16 @@ export default function ChatMessageList({
           </View>
         </View>
       );
+    }
+
+    // The sentence that introduces the cards folds away with them. It also
+    // stays away once a voice has been chosen from cards that were set aside:
+    // the cards it introduced are gone and the companion's reply now follows it.
+    if (message.type === 'voices_intro') {
+      const next = messages[index + 1]?.type;
+      if ((voicesFolded && next === 'voice_cards') || next === 'voices_declined') {
+        return null;
+      }
     }
 
     // Render greeting with prompt chips inline (chips handle their own fade animation)
