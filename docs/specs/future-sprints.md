@@ -24,7 +24,10 @@ The companion draws on past entries: recurring themes, what the person was carry
 - Absorbs: Sprint 6 (Personalization) and Sprint 7 (Deeper Journaling), plus the Privacy Pledge page and data export from Sprint 2d, which become the promise that makes memory acceptable.
 - Needs: a plain statement of what it remembers, and a way for the person to see and erase it.
 - Decided by David on 2026-12-23: privacy first, the way Day One does it. What the companion remembers is stored encrypted, like entries, so Pania still cannot read it. The key is backed up to the person's own iCloud or Google account, so a lost or replaced phone does not lose the memory. Key backup is built first, before anything remembers.
-- Still open: what the companion's note may hold, and how the person sees and erases it.
+- Decided by David on 2026-12-23: the companion remembers which traditions and voices have landed, plus a short note in plain sentences about what the person is carrying. The note is kept short and worded tentatively. It is not a summary of every entry.
+- Decided by David on 2026-12-23: the person sees what is remembered in a "What Pania remembers" section on the profile page, with a light mention in the conversation when memory is used. They can erase single lines, erase everything, or turn remembering off.
+- Decided by David on 2026-12-23: a phone that cannot read old entries shows a card on My Journals and above the conversation, not a full-screen stop. People can still talk, with a standing notice that the conversation will not be saved. "Start fresh" is a second step, and old entries are kept.
+- Still open: the wording and look of both, which David reviews from drafts in Figma.
 - Done when: the companion can refer accurately to something from a past entry without being asked, and the person can see and delete what it holds.
 
 ### Stage 3: It reaches out
