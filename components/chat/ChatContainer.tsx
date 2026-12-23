@@ -10,6 +10,11 @@ import { getUserName, getUserId, clearOnboarding } from '@/services/storage';
 import { saveJournalEntry, updateJournalEntry, getJournalEntry, CreateJournalEntryParams, ConversationData } from '@/services/journal';
 import { buildCompanionTranscript } from '@/services/companion';
 import { supabase } from '@/services/supabase';
+import {
+  EncryptionKeyState,
+  getEncryptionKeyState,
+  subscribeToEncryptionKeyState,
+} from '@/services/encryption';
 import { resetEverything } from '@/services/debug';
 import { router } from 'expo-router';
 import SignupModal from '@/components/SignupModal';
@@ -18,6 +23,7 @@ import ChatMessageList from './ChatMessageList';
 import type { ArrivingReplySource } from './ArrivingReply';
 import ChatInput, { ChatInputRef } from './ChatInput';
 import AiErrorNote from './AiErrorNote';
+import NotSavedNotice from './NotSavedNotice';
 
 // Figma design colors - cream/peach gradient background (from Prompt screen)
 const FigmaColors = {
@@ -111,6 +117,34 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   // arrives before it finishes can wait for the entry instead of assuming there is none.
   const initialEntryRef = useRef<Promise<string | null> | null>(null);
 
+  // True once this phone is known not to have the key to the person's journal.
+  // The person can still talk; the notice at the top says the conversation
+  // will not be saved, and from then on nothing in this conversation is sent
+  // to be saved. It stays true for the rest of the conversation even if the
+  // key arrives part-way through: saving only the second half, with the notice
+  // gone, would leave the person believing the whole conversation was kept.
+  const [conversationNotSaved, setConversationNotSaved] = useState(false);
+  const notSavedRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    const note = (keyState: EncryptionKeyState) => {
+      if (!active) return;
+      if (keyState === 'key-missing' || keyState === 'unverified') {
+        notSavedRef.current = true;
+        setConversationNotSaved(true);
+      }
+    };
+    getEncryptionKeyState().then(note).catch((error) => {
+      console.warn('Could not check the encryption key:', error);
+    });
+    const stop = subscribeToEncryptionKeyState(note);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, []);
+
   // For triple-tap dev menu
   const tapCountRef = useRef(0);
   const lastTapRef = useRef(0);
@@ -120,6 +154,8 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
 
   // Create initial journal entry when user first submits input
   const createInitialEntry = async (text: string): Promise<string | null> => {
+    // The notice has told the person this conversation is not being saved.
+    if (notSavedRef.current) return null;
     // Check Supabase auth directly (not AsyncStorage) to ensure consistency with saveJournalEntry
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
@@ -169,7 +205,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
 
   // Update existing journal entry with current conversation state
   const updateEntryConversation = async () => {
-    if (!state.journalEntryId) return;
+    if (!state.journalEntryId || notSavedRef.current) return;
 
     try {
       const conversationData = getConversationData();
@@ -250,7 +286,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   // This runs AFTER render, so getConversationData() has the correct updated state.
   // Fixes: voice selection, reflections, and acknowledgments not being persisted.
   useEffect(() => {
-    if (!state.journalEntryId) return;
+    if (!state.journalEntryId || notSavedRef.current) return;
 
     // Save in stable states, plus while the reply to a follow-up is being written:
     // the user's follow-up must not depend on the AI reply arriving to be stored.
@@ -300,6 +336,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   // everything the user typed is in it. The failure note only claims "Your words are
   // saved." when this returns true.
   const confirmWordsSaved = async (): Promise<boolean> => {
+    if (notSavedRef.current) return false;
     const check = async (): Promise<boolean> => {
       // Let any message added just before the failure reach the state first.
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -507,6 +544,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   };
 
   const handleAutoSave = async (voice: Passage) => {
+    if (notSavedRef.current) return;
     const userId = await getUserId();
     if (!userId) {
       // Not logged in - will prompt on explicit save
@@ -575,8 +613,8 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
       return;
     }
 
-    if (state.isSaved) {
-      // Already saved
+    if (state.isSaved || notSavedRef.current) {
+      // Already saved, or the notice has said this conversation is not saved
       return;
     }
 
@@ -910,6 +948,11 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
           hideSkeleton={!!aiFailure}
           arrivingReply={arrivingReply}
           onArrivingReplySettled={() => replySettledRef.current?.()}
+          notice={
+            conversationNotSaved ? (
+              <NotSavedNotice onWhatCanIDo={() => router.push('/journals?keyHelp=1')} />
+            ) : null
+          }
         />
       </View>
 

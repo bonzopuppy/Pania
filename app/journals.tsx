@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -6,16 +6,19 @@ import {
   FlatList,
   Pressable,
   ActivityIndicator,
+  Alert,
   useWindowDimensions,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useFocusEffect, router } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, router } from 'expo-router';
 
 import { Fonts, Typography, Spacing, BorderRadius, Palette } from '@/constants/theme';
 import AddIcon from '@/assets/images/icons/add.svg';
 import ProfileIcon from '@/assets/images/icons/profile.svg';
+import { EncryptionKeyState, setDevKeyOverride, startFreshOnThisDevice } from '@/services/encryption';
+import KeyMissingCard from '@/components/journals/KeyMissingCard';
 
 // Fixed colors for journals page (always light background)
 const JournalsColors = {
@@ -44,6 +47,30 @@ export default function JournalsScreen() {
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [calendarExpanded, setCalendarExpanded] = useState(false);
 
+  // Where this phone stands with the key to the person's entries. Anything
+  // other than 'ready' puts the explaining card above the entries.
+  const [keyState, setKeyState] = useState<EncryptionKeyState | null>(null);
+  // "More help" has been opened (here, or from "What can I do?" in a conversation).
+  const { keyHelp, devKey } = useLocalSearchParams<{ keyHelp?: string; devKey?: string }>();
+  const [showKeyHelp, setShowKeyHelp] = useState(keyHelp === '1');
+  const [isCheckingKey, setIsCheckingKey] = useState(false);
+  const [isStartingFresh, setIsStartingFresh] = useState(false);
+
+  useEffect(() => {
+    if (keyHelp === '1') setShowKeyHelp(true);
+  }, [keyHelp]);
+
+  // Development builds only: opening pania://journals?devKey=hidden (or
+  // =offline, or =normal) shows the screens for a phone without the key. In a
+  // release build __DEV__ is false and the link changes nothing.
+  useEffect(() => {
+    if (!__DEV__ || !devKey) return;
+    setDevKeyOverride(
+      devKey === 'hidden' ? 'key-hidden' : devKey === 'offline' ? 'key-hidden-offline' : null
+    );
+    loadEntries({ quiet: true });
+  }, [devKey]);
+
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const listRef = useRef<FlatList<JournalEntry>>(null);
@@ -52,18 +79,21 @@ export default function JournalsScreen() {
   const contentHeight = useRef(0);
   const fonts = Fonts;
 
-  const loadEntries = async () => {
+  // `quiet` reloads without swapping the screen for the loading spinner
+  // (used by "Check again", whose own button shows that it is working).
+  const loadEntries = async (options?: { quiet?: boolean }) => {
     const userId = await getUserId();
     console.log('Journals: loadEntries called, userId from storage:', userId);
     setIsLoggedIn(!!userId);
 
     if (userId) {
-      setIsLoading(true);
+      if (!options?.quiet) setIsLoading(true);
       try {
-        const { entries: journalEntries, error } = await getJournalEntries();
+        const { entries: journalEntries, error, keyState: loadedKeyState } = await getJournalEntries();
         console.log('Journals: loaded entries count:', journalEntries?.length, 'error:', error?.message);
         if (!error && journalEntries) {
           setEntries(journalEntries);
+          setKeyState(loadedKeyState ?? null);
           // Log incomplete entries specifically
           const incompleteCount = journalEntries.filter(e => !e.thinker).length;
           console.log('Journals: incomplete entries (no thinker):', incompleteCount);
@@ -87,6 +117,54 @@ export default function JournalsScreen() {
   const handleSignupSuccess = () => {
     setShowSignupModal(false);
     loadEntries();
+  };
+
+  // "Check again": ask afresh whether the key has arrived and reload. When it
+  // has, the entries come back readable and the card goes away by itself.
+  const handleCheckKeyAgain = async () => {
+    if (isCheckingKey || isStartingFresh) return;
+    setIsCheckingKey(true);
+    try {
+      // The check itself can be instant; keep "Checking…" up long enough to
+      // be seen, so a tap never looks like it did nothing.
+      await Promise.all([
+        loadEntries({ quiet: true }),
+        new Promise((resolve) => setTimeout(resolve, 700)),
+      ]);
+    } finally {
+      setIsCheckingKey(false);
+    }
+  };
+
+  const startFresh = async () => {
+    setIsStartingFresh(true);
+    try {
+      const state = await startFreshOnThisDevice();
+      if (state === 'ready') {
+        setShowKeyHelp(false);
+        await loadEntries({ quiet: true });
+      } else {
+        Alert.alert("Couldn't start fresh", 'Nothing has changed. Please try again in a moment.');
+      }
+    } catch (e) {
+      console.error('Start fresh failed:', e);
+      Alert.alert("Couldn't start fresh", 'Nothing has changed. Please try again in a moment.');
+    } finally {
+      setIsStartingFresh(false);
+    }
+  };
+
+  // Start fresh is never done on one tap: the person confirms it first.
+  const handleStartFresh = () => {
+    if (isCheckingKey || isStartingFresh) return;
+    Alert.alert(
+      'Start fresh on this phone?',
+      "New entries will be saved from now on. Your earlier entries stay where they are, and still can't be shown on this phone unless their key turns up.",
+      [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Start fresh', onPress: startFresh },
+      ]
+    );
   };
 
   const handleOpenProfile = () => {
@@ -176,6 +254,10 @@ export default function JournalsScreen() {
   const renderEntry = ({ item }: { item: JournalEntry }) => (
     <JournalEntryCard entry={item} onDelete={handleDeleteEntry} onSwipeOpen={handleSwipeOpen} />
   );
+
+  // The card that explains why earlier entries cannot be shown. It sits above
+  // the entries and scrolls with them.
+  const showKeyCard = isLoggedIn && !isLoading && (keyState === 'key-missing' || keyState === 'unverified');
 
   const renderEmptyState = () => {
     if (!isLoggedIn) {
@@ -313,7 +395,7 @@ export default function JournalsScreen() {
       )}
 
       {/* Date label */}
-      {isLoggedIn && !isLoading && filteredEntries.length > 0 && !calendarExpanded && (
+      {isLoggedIn && !isLoading && filteredEntries.length > 0 && !calendarExpanded && !showKeyCard && (
         <Text
           style={[
             styles.dateLabel,
@@ -332,8 +414,38 @@ export default function JournalsScreen() {
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={JournalsColors.textMuted} />
         </View>
-      ) : filteredEntries.length > 0 ? (
+      ) : filteredEntries.length > 0 || showKeyCard ? (
         <FlatList
+          ListHeaderComponent={
+            showKeyCard ? (
+              <>
+                <KeyMissingCard
+                  state={keyState === 'unverified' ? 'unverified' : 'key-missing'}
+                  showHelp={showKeyHelp}
+                  checking={isCheckingKey}
+                  startingFresh={isStartingFresh}
+                  onCheckAgain={handleCheckKeyAgain}
+                  onMoreHelp={() => setShowKeyHelp(true)}
+                  onStartFresh={handleStartFresh}
+                />
+                {filteredEntries.length > 0 && !calendarExpanded && (
+                  <Text
+                    style={[
+                      styles.dateLabel,
+                      styles.dateLabelInList,
+                      {
+                        color: JournalsColors.textSecondary,
+                        fontFamily: fonts?.sans,
+                      },
+                    ]}
+                  >
+                    {formatSelectedDate()}
+                  </Text>
+                )}
+              </>
+            ) : null
+          }
+          ListEmptyComponent={<View style={styles.emptyBelowCard}>{renderEmptyState()}</View>}
           ref={listRef}
           onScroll={(e) => {
             scrollOffset.current = e.nativeEvent.contentOffset.y;
@@ -421,6 +533,14 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.sm,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+  },
+  // Inside the list, which already has the screen's side padding
+  dateLabelInList: {
+    paddingHorizontal: Spacing.md,
+    paddingTop: 0,
+  },
+  emptyBelowCard: {
+    paddingTop: Spacing.xl,
   },
   loadingContainer: {
     flex: 1,

@@ -77,6 +77,53 @@ export default function JournalEntryDetail({ entry }: JournalEntryDetailProps) {
     );
   }
 
+  // This phone cannot open the entry. There is no Figma frame for this screen:
+  // it uses the same two lines as the entry's card on My Journals, and still
+  // shows the voice, which is not private text.
+  if (entry.unreadable) {
+    const quiet = { color: 'rgba(40, 38, 33, 0.6)', fontFamily: fonts?.sansMedium };
+    return (
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.dateHeader}>
+          <Text style={[styles.dateText, { color: colors.textSecondary, fontFamily: fonts?.sans }]}>
+            {formatDate(entry.created_at)} at {formatTime(entry.created_at)}
+          </Text>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={[styles.sectionLabel, { color: colors.textMuted, fontFamily: fonts?.sansSemiBold }]}>
+            YOUR PROMPT
+          </Text>
+          <Text style={[styles.promptText, quiet]}>{"Can't be shown on this phone"}</Text>
+        </View>
+
+        {entry.passage_text && entry.thinker ? (
+          <VoiceCardMini
+            voice={{
+              id: entry.id,
+              tradition: (entry.tradition as Tradition) || 'stoicism',
+              thinker: entry.thinker,
+              role: '',
+              text: entry.passage_text,
+              source: entry.source || undefined,
+              context: entry.context || '',
+              reflectionQuestion: entry.reflection_question || '',
+            }}
+            isSelected={true}
+          />
+        ) : (
+          <View style={styles.section}>
+            <Text style={[styles.promptText, quiet]}>{"This conversation can't be shown on this phone."}</Text>
+          </View>
+        )}
+      </ScrollView>
+    );
+  }
+
   // Fallback view for entries without conversation data (old entries)
   return (
     <ScrollView
