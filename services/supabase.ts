@@ -75,6 +75,12 @@ export type JournalEntry = {
   notes: string | null;
   conversation_data: Record<string, unknown> | string | null;
   created_at: string;
+  /**
+   * Set by the app, never stored: true when this device could not decrypt the
+   * entry's own words (user_input, clarification, notes, conversation_data).
+   * Those fields are then blank rather than ciphertext.
+   */
+  unreadable?: boolean;
 };
 
 export type Profile = {

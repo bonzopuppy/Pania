@@ -214,6 +214,15 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
           }
           return;
         }
+        if (entry?.unreadable) {
+          // This device cannot read the saved conversation. Do not reopen it:
+          // continuing would save over words that the right key can still open.
+          console.warn('Entry cannot be read on this device; not restoring it');
+          if (state.messages.length === 0) {
+            addGreeting(userName);
+          }
+          return;
+        }
         if (entry) {
           restoreFromEntry(entry);
         }

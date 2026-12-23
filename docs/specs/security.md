@@ -16,7 +16,9 @@ Your journal is yours. We can't read it, we don't sell it, and AI doesn't train 
 ### Client-Side Encryption (AES-256-GCM)
 - Sensitive journal fields (`user_input`, `clarification`, `notes`, `conversation_data`) are **encrypted on the device before they ever leave it**.
 - We use AES-256-GCM via `@noble/ciphers` (audited by Trail of Bits, zero native dependencies).
-- The encryption key is generated per-device and stored in iOS Keychain / Android Keystore via `expo-secure-store`. We never see it.
+- On iPhone, each account has its own encryption key, kept in the person's own iCloud Keychain (PAN-48, 2026-12-23). Apple syncs it, end-to-end encrypted, to their other Apple devices, so a new or restored iPhone signed in to the same Apple account can read existing entries. We never see it. With iCloud Keychain turned off, the key stays on that one phone.
+- On Android and web the key is still generated per device (Android Keystore via `expo-secure-store`, or browser storage) and is not backed up yet.
+- The app never makes a new key for an account that already has encrypted entries it cannot open. It reports that state instead (`key-missing`) and saves nothing until the key is there. The screen that explains this to the person is not designed yet.
 - Even with full database access, journal content is unreadable — it's base64 ciphertext in Supabase.
 - Public/non-personal fields (tradition, thinker, passage text, source, context, reflection question) are **not encrypted** — these are published wisdom, not user data.
 
@@ -29,7 +31,7 @@ Your journal is yours. We can't read it, we don't sell it, and AI doesn't train 
 - Claude never sees who you are — only what you're reflecting on.
 
 ### Account Deletion
-- Deleting your account destroys the device encryption key, making all encrypted data permanently unrecoverable.
+- Deleting your account destroys the encryption key, including the copy in iCloud Keychain on iPhone, making all encrypted data permanently unrecoverable.
 - All journal entries and profile data are deleted from Supabase.
 
 ---
@@ -38,7 +40,7 @@ Your journal is yours. We can't read it, we don't sell it, and AI doesn't train 
 
 ### Near-Term
 - ~~**Rotate the Anthropic API key**~~ — Done. Old exposed key revoked, new key set via Supabase secrets only.
-- **Cloud encryption key backup** — right now, key loss = data loss. We need iCloud Keychain sync (iOS) and Google encrypted backup (Android) so users don't lose entries when they switch devices. As of 2026-12-23 this is the first item of Stage 2 (see below).
+- **Cloud encryption key backup** — iPhone done in code (PAN-48, iCloud Keychain); still to be proven on real iPhones and still needs the "this phone cannot read your entries" screen. Android (Google encrypted backup) waits for the Android launch, so on Android key loss is still data loss.
 - **Companion memory (decided 2026-12-23)** — when the companion starts remembering (Stage 2), what it remembers is encrypted on the device like journal entries, so we still cannot read it. The key is backed up to the person's own iCloud or Google account, never to us. Key backup ships before any memory feature. Moving between iPhone and Android would need a recovery phrase; that is deferred.
 - **Privacy Pledge page** — Day One-style plain language page in the app: "your entries are yours, we can't read them, we don't sell data, AI doesn't train on your data, delete means delete."
 - **Data export** — let users export all their data regardless of subscription status.
@@ -70,4 +72,4 @@ They'd see encrypted gibberish for all personal content. The encryption keys liv
 The emotional content of what you share — but not who you are. We strip names, emails, phone numbers, and other identifiers before sending anything to Claude.
 
 **"What about my encryption key — what if I lose my phone?"**
-Right now, the key lives on-device only. Key loss means data loss. Cloud key backup (via iCloud Keychain and Google encrypted backup) is our top privacy priority for the next sprint.
+On iPhone, your key is kept in your own iCloud Keychain, so a new iPhone signed in to your Apple account can read your entries. We still never hold it. If iCloud Keychain is turned off, the key lives on that phone only, and losing the phone means losing access to the entries. Android backup is planned for the Android launch.

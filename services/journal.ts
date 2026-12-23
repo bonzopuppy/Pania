@@ -1,6 +1,7 @@
 import { supabase, JournalEntry } from './supabase';
 import { Passage } from './ai';
-import { encryptField, decryptField, looksEncrypted } from './encryption';
+import { encryptField, decryptField, getEncryptionKeyState, EncryptionKeyState } from './encryption';
+import { decryptEntryWith } from './entryDecryption';
 
 export type { JournalEntry };
 
@@ -72,43 +73,13 @@ async function encryptSensitiveFields(
 /**
  * Decrypt a journal entry after reading from Supabase.
  * Handles backward compatibility with old unencrypted entries.
+ *
+ * When this device has no key for the account, or a field does not open with
+ * it, the field comes back blank and the entry is marked `unreadable`.
+ * Ciphertext is never returned as if it were the person's words.
  */
-async function decryptEntry(entry: JournalEntry): Promise<JournalEntry> {
-  const result: Record<string, unknown> = { ...entry };
-
-  // Decrypt string fields
-  for (const field of ['user_input', 'clarification', 'notes']) {
-    const value = result[field];
-    if (typeof value === 'string' && looksEncrypted(value)) {
-      try {
-        result[field] = await decryptField(value);
-      } catch {
-        // If decryption fails, leave as-is (may be old unencrypted data)
-      }
-    }
-  }
-
-  // Decrypt conversation_data (encrypted as string, old format is object or JSON string)
-  const convData = result.conversation_data;
-  if (typeof convData === 'string') {
-    if (looksEncrypted(convData)) {
-      try {
-        const decrypted = await decryptField(convData);
-        result.conversation_data = JSON.parse(decrypted);
-      } catch {
-        // Leave as-is if decryption fails
-      }
-    } else {
-      // Old unencrypted entry: column changed from JSONB to TEXT, so parse it back
-      try {
-        result.conversation_data = JSON.parse(convData);
-      } catch {
-        // Not valid JSON, leave as-is
-      }
-    }
-  }
-
-  return result as JournalEntry;
+async function decryptEntry(entry: JournalEntry, keyState: EncryptionKeyState): Promise<JournalEntry> {
+  return decryptEntryWith(entry, keyState === 'ready' ? decryptField : null);
 }
 
 /**
@@ -155,7 +126,7 @@ export async function saveJournalEntry(
       return { entry: null, error };
     }
 
-    const decrypted = await decryptEntry(data);
+    const decrypted = await decryptEntry(data, 'ready');
     return { entry: decrypted, error: null };
   } catch (error) {
     return { entry: null, error: error as Error };
@@ -203,7 +174,7 @@ export async function updateJournalEntry(
       return { entry: null, error };
     }
 
-    const decrypted = await decryptEntry(data);
+    const decrypted = await decryptEntry(data, 'ready');
     return { entry: decrypted, error: null };
   } catch (error) {
     return { entry: null, error: error as Error };
@@ -213,7 +184,12 @@ export async function updateJournalEntry(
 /**
  * Get all journal entries for the current user
  */
-export async function getJournalEntries(): Promise<{ entries: JournalEntry[]; error: Error | null }> {
+export async function getJournalEntries(): Promise<{
+  entries: JournalEntry[];
+  error: Error | null;
+  /** Anything other than 'ready' means the entries' own words could not be read on this device. */
+  keyState?: EncryptionKeyState;
+}> {
   try {
     const { data: { user } } = await supabase.auth.getUser();
 
@@ -231,8 +207,9 @@ export async function getJournalEntries(): Promise<{ entries: JournalEntry[]; er
       return { entries: [], error };
     }
 
-    const decrypted = await Promise.all((data || []).map(decryptEntry));
-    return { entries: decrypted, error: null };
+    const keyState = await getEncryptionKeyState();
+    const decrypted = await Promise.all((data || []).map((entry) => decryptEntry(entry, keyState)));
+    return { entries: decrypted, error: null, keyState };
   } catch (error) {
     return { entries: [], error: error as Error };
   }
@@ -241,7 +218,12 @@ export async function getJournalEntries(): Promise<{ entries: JournalEntry[]; er
 /**
  * Get a single journal entry by ID
  */
-export async function getJournalEntry(id: string): Promise<{ entry: JournalEntry | null; error: Error | null }> {
+export async function getJournalEntry(id: string): Promise<{
+  entry: JournalEntry | null;
+  error: Error | null;
+  /** Anything other than 'ready' means the entry's own words could not be read on this device. */
+  keyState?: EncryptionKeyState;
+}> {
   try {
     const { data: { user } } = await supabase.auth.getUser();
 
@@ -260,8 +242,9 @@ export async function getJournalEntry(id: string): Promise<{ entry: JournalEntry
       return { entry: null, error };
     }
 
-    const decrypted = await decryptEntry(data);
-    return { entry: decrypted, error: null };
+    const keyState = await getEncryptionKeyState();
+    const decrypted = await decryptEntry(data, keyState);
+    return { entry: decrypted, error: null, keyState };
   } catch (error) {
     return { entry: null, error: error as Error };
   }
