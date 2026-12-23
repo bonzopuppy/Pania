@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/images/branding/icon-light.png",
     "scheme": "pania",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "description": "A daily companion app that listens to what's happening in your life, asks thoughtful questions, and surfaces wisdom from across spiritual and philosophical traditions.",
     "ios": {
