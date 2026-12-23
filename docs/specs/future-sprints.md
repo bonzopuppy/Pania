@@ -23,7 +23,8 @@ The companion draws on past entries: recurring themes, what the person was carry
 
 - Absorbs: Sprint 6 (Personalization) and Sprint 7 (Deeper Journaling), plus the Privacy Pledge page and data export from Sprint 2d, which become the promise that makes memory acceptable.
 - Needs: a plain statement of what it remembers, and a way for the person to see and erase it.
-- Open question: entries are encrypted on the device so that Pania cannot read them. Memory has to be designed inside that promise, not around it.
+- Decided by David on 2026-12-23: privacy first, the way Day One does it. What the companion remembers is stored encrypted, like entries, so Pania still cannot read it. The key is backed up to the person's own iCloud or Google account, so a lost or replaced phone does not lose the memory. Key backup is built first, before anything remembers.
+- Still open: what the companion's note may hold, and how the person sees and erases it.
 - Done when: the companion can refer accurately to something from a past entry without being asked, and the person can see and delete what it holds.
 
 ### Stage 3: It reaches out
