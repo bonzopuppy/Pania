@@ -5,7 +5,7 @@ import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { Fonts, Spacing, Palette, Typography } from '@/constants/theme';
-import { JournalEntry, ConversationData } from '@/services/journal';
+import { JournalEntry, ConversationData, getOtherVoiceNames, getCompanionLastWords } from '@/services/journal';
 import PromptIcon from '@/assets/images/icons/prompt.svg';
 import DeleteIcon from '@/assets/images/icons/delete.svg';
 import MiniPattern from '@/assets/images/patterns/mini-pattern.svg';
@@ -52,6 +52,12 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
 
   const conversationData = entry.conversation_data as ConversationData | null;
   const hasConversationData = conversationData && conversationData.messages?.length > 0;
+
+  // Voices in this conversation beyond the one the card shows
+  const otherVoices = isComplete ? getOtherVoiceNames(entry) : [];
+
+  // With no chosen voice, the card shows the companion's last words instead
+  const companionLastWords = isComplete ? null : getCompanionLastWords(entry);
 
   const handleDelete = () => {
     swipeableRef.current?.close();
@@ -210,7 +216,24 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
               </Text>
             </View>
 
-            {/* Incomplete thinker section */}
+            {companionLastWords ? (
+            /* The companion's last words, in place of a chosen voice */
+            <View style={styles.thinkerContainer}>
+              <Text
+                style={[
+                  styles.companionWords,
+                  {
+                    color: CardColors.text,
+                    fontFamily: fonts?.sansMedium,
+                  },
+                ]}
+                numberOfLines={2}
+              >
+                {companionLastWords}
+              </Text>
+            </View>
+            ) : (
+            /* Nothing from the companion saved yet */
             <View style={[styles.thinkerContainer, styles.incompleteContainer]}>
               <Text
                 style={[
@@ -235,6 +258,7 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
                 Tap to continue
               </Text>
             </View>
+            )}
           </View>
         </BlurView>
       </Pressable>
@@ -340,6 +364,22 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
               "{entry.passage_text || 'No passage saved'}"
             </Text>
           </View>
+
+          {/* The other voices in this conversation */}
+          {otherVoices.length > 0 && (
+            <Text
+              style={[
+                styles.otherVoices,
+                {
+                  color: CardColors.text,
+                  fontFamily: fonts?.sansMedium,
+                },
+              ]}
+              numberOfLines={1}
+            >
+              + {otherVoices.length} more {otherVoices.length === 1 ? 'voice' : 'voices'}: {otherVoices.join(', ')}
+            </Text>
+          )}
         </View>
       </BlurView>
     </Pressable>
@@ -416,6 +456,20 @@ const styles = StyleSheet.create({
   quoteText: {
     fontSize: Typography.readingQuote.fontSize,
     lineHeight: Typography.readingQuote.lineHeight,
+  },
+  // Sits 8 below the voice and leaves 12 beneath it, inside a card whose
+  // rows are otherwise 16 apart with 8 at the bottom.
+  otherVoices: {
+    fontSize: 12,
+    lineHeight: 15,
+    opacity: 0.6,
+    marginTop: Spacing.sm - Spacing.md,
+    marginLeft: Spacing.sm,
+    marginBottom: Spacing.xs,
+  },
+  companionWords: {
+    fontSize: 14,
+    lineHeight: 20,
   },
   incompleteLabel: {
     fontSize: 14,

@@ -311,3 +311,62 @@ export function getTraditionsPerDay(entries: JournalEntry[]): Record<string, str
   });
   return map;
 }
+
+/**
+ * The other voices in an entry's conversation, for the My Journals card.
+ *
+ * The card already shows the voice the person chose (entry.thinker). This
+ * returns the names of the voices that also appear when the conversation is
+ * reopened: the single voices the companion brought along the way. Cards from
+ * the opening set that the person passed over are not counted: they are no
+ * longer part of the saved conversation once a voice is chosen.
+ *
+ * Returns names in the order they appeared, each once. Entries with no saved
+ * conversation (very old ones) return an empty list.
+ */
+export function getOtherVoiceNames(entry: JournalEntry): string[] {
+  const data = entry.conversation_data;
+  if (!data || typeof data !== 'object') return [];
+  const messages = (data as Partial<ConversationData>).messages;
+  if (!Array.isArray(messages)) return [];
+
+  const normalise = (name: string) => name.trim().toLowerCase();
+  const seen = new Set<string>();
+  if (entry.thinker) seen.add(normalise(entry.thinker));
+
+  const names: string[] = [];
+  for (const message of messages) {
+    if (message?.type !== 'offered_voice' && message?.type !== 'selected_voice') continue;
+    const name = message.voice?.thinker?.trim();
+    if (!name || seen.has(normalise(name))) continue;
+    seen.add(normalise(name));
+    names.push(name);
+  }
+  return names;
+}
+
+/**
+ * The companion's last words in an entry's conversation, for the My Journals
+ * card of a conversation with no chosen voice.
+ *
+ * "The companion's words" are its own replies (reflection_acknowledgment),
+ * not the opening greeting, the clarifying question or the line that
+ * introduces the voice cards. Line breaks are folded into spaces so the card
+ * can show the words as one short run of text.
+ *
+ * Returns null when no such reply has been saved.
+ */
+export function getCompanionLastWords(entry: JournalEntry): string | null {
+  const data = entry.conversation_data;
+  if (!data || typeof data !== 'object') return null;
+  const messages = (data as Partial<ConversationData>).messages;
+  if (!Array.isArray(messages)) return null;
+
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message?.type !== 'reflection_acknowledgment') continue;
+    const text = typeof message.text === 'string' ? message.text.replace(/\s+/g, ' ').trim() : '';
+    if (text) return text;
+  }
+  return null;
+}
