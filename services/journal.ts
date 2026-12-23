@@ -311,3 +311,36 @@ export function getTraditionsPerDay(entries: JournalEntry[]): Record<string, str
   });
   return map;
 }
+
+/**
+ * The other voices in an entry's conversation, for the My Journals card.
+ *
+ * The card already shows the voice the person chose (entry.thinker). This
+ * returns the names of the voices that also appear when the conversation is
+ * reopened: the single voices the companion brought along the way. Cards from
+ * the opening set that the person passed over are not counted: they are no
+ * longer part of the saved conversation once a voice is chosen.
+ *
+ * Returns names in the order they appeared, each once. Entries with no saved
+ * conversation (very old ones) return an empty list.
+ */
+export function getOtherVoiceNames(entry: JournalEntry): string[] {
+  const data = entry.conversation_data;
+  if (!data || typeof data !== 'object') return [];
+  const messages = (data as Partial<ConversationData>).messages;
+  if (!Array.isArray(messages)) return [];
+
+  const normalise = (name: string) => name.trim().toLowerCase();
+  const seen = new Set<string>();
+  if (entry.thinker) seen.add(normalise(entry.thinker));
+
+  const names: string[] = [];
+  for (const message of messages) {
+    if (message?.type !== 'offered_voice' && message?.type !== 'selected_voice') continue;
+    const name = message.voice?.thinker?.trim();
+    if (!name || seen.has(normalise(name))) continue;
+    seen.add(normalise(name));
+    names.push(name);
+  }
+  return names;
+}
