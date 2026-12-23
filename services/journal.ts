@@ -344,3 +344,29 @@ export function getOtherVoiceNames(entry: JournalEntry): string[] {
   }
   return names;
 }
+
+/**
+ * The companion's last words in an entry's conversation, for the My Journals
+ * card of a conversation with no chosen voice.
+ *
+ * "The companion's words" are its own replies (reflection_acknowledgment),
+ * not the opening greeting, the clarifying question or the line that
+ * introduces the voice cards. Line breaks are folded into spaces so the card
+ * can show the words as one short run of text.
+ *
+ * Returns null when no such reply has been saved.
+ */
+export function getCompanionLastWords(entry: JournalEntry): string | null {
+  const data = entry.conversation_data;
+  if (!data || typeof data !== 'object') return null;
+  const messages = (data as Partial<ConversationData>).messages;
+  if (!Array.isArray(messages)) return null;
+
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message?.type !== 'reflection_acknowledgment') continue;
+    const text = typeof message.text === 'string' ? message.text.replace(/\s+/g, ' ').trim() : '';
+    if (text) return text;
+  }
+  return null;
+}
