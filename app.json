@@ -12,7 +12,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.pania.app",
-      "buildNumber": "10",
+      "buildNumber": "11",
       "icon": {
         "light": "./assets/images/branding/icon-light.png",
         "dark": "./assets/images/branding/icon-dark.png"
