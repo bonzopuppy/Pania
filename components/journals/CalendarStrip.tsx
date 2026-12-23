@@ -136,6 +136,34 @@ export default function CalendarStrip({
     router.push('/profile');
   };
 
+  // The same button closes the card in both the week and the month view, so
+  // it sits in the same place (bottom of the card) whichever one is showing.
+  const renderVoicesSummaryButton = (inWeekCard: boolean) => (
+    <Pressable
+      onPress={handleViewVoicesSummary}
+      style={({ pressed }) => [
+        styles.voicesSummaryButton,
+        inWeekCard && styles.voicesSummaryButtonInWeekCard,
+        {
+          opacity: pressed ? 0.8 : 1,
+        },
+      ]}
+    >
+      <VoicesGuideIcon width={16} height={16} />
+      <Text
+        style={[
+          styles.voicesSummaryText,
+          {
+            color: colors.text,
+            fontFamily: fonts?.sansSemiBold,
+          },
+        ]}
+      >
+        View voices summary
+      </Text>
+    </Pressable>
+  );
+
   // Render tradition dots for a given date
   const renderTraditionDots = (dateKey: string, isSelectedDay: boolean) => {
     const traditions = traditionsPerDay[dateKey] || [];
@@ -285,6 +313,9 @@ export default function CalendarStrip({
                 <Ionicons name="chevron-down" size={20} color={colors.textMuted} />
               </Pressable>
             </View>
+
+            {/* View voices summary button */}
+            {renderVoicesSummaryButton(true)}
           </BlurView>
         </View>
       </View>
@@ -447,28 +478,7 @@ export default function CalendarStrip({
       </View>
 
       {/* View voices summary button */}
-      <Pressable
-        onPress={handleViewVoicesSummary}
-        style={({ pressed }) => [
-          styles.voicesSummaryButton,
-          {
-            opacity: pressed ? 0.8 : 1,
-          },
-        ]}
-      >
-        <VoicesGuideIcon width={16} height={16} />
-        <Text
-          style={[
-            styles.voicesSummaryText,
-            {
-              color: colors.text,
-              fontFamily: fonts?.sansSemiBold,
-            },
-          ]}
-        >
-          View voices summary
-        </Text>
-      </Pressable>
+      {renderVoicesSummaryButton(false)}
         </View>
       </BlurView>
     </View>
@@ -487,10 +497,9 @@ const styles = StyleSheet.create({
   blurView: {
     borderRadius: 24,
     overflow: 'hidden',
-    height: 88,
   },
   stripContainer: {
-    flex: 1,
+    height: 88,
     flexDirection: 'row',
     alignItems: 'center',
   },
@@ -656,6 +665,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,
+  },
+  // In the week card the day strip above already leaves the gap the design
+  // asks for, so the button only needs its side and bottom insets.
+  voicesSummaryButtonInWeekCard: {
+    marginTop: 0,
+    marginHorizontal: Spacing.md,
+    marginBottom: Spacing.md,
   },
   voicesSummaryText: {
     fontSize: 14,
