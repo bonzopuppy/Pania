@@ -12,6 +12,17 @@
  *  - which traditions and voices have landed. These are not stored: they are
  *    worked out from the voices the person chose in their saved entries.
  *
+ * Added for build 16 (decided 2026-12-24), all inside the same encrypted
+ * document, with no change to the database:
+ *  - the note may also keep the questions and subjects a person likes to
+ *    explore, under every rule that already applies to it;
+ *  - each line carries, unseen, when it first and last came up, so the
+ *    companion can say roughly how long ago ("a few weeks ago"). These dates
+ *    are never shown on the page;
+ *  - when the note was last looked over, and whether that changed anything.
+ *    The page shows this as one small line.
+ * Notes written before this have none of these. They are read as they are.
+ *
  * The rules it enforces:
  *  1. Everything personal is encrypted on the device before it is stored.
  *     The server holds ciphertext plus an on/paused flag and timestamps.
@@ -30,7 +41,22 @@
 // What is stored (as one encrypted JSON document per person)
 // ---------------------------------------------------------------------------
 
-export type MemoryLine = { id: string; text: string };
+export type MemoryLine = {
+  id: string;
+  text: string;
+  /** When this line first came up (ISO time). Never shown. Absent on lines written before build 16. */
+  firstAt?: string;
+  /** When it last came up in a conversation (ISO time). Never shown. */
+  lastAt?: string;
+};
+
+/**
+ * The last time the note was looked over after a conversation.
+ * `outcome`: 'added' when a line with new wording was written, 'changed' when
+ * lines were only dropped or merged away, 'nothing' when the note was left
+ * exactly as it was.
+ */
+export type LookedOver = { at: string; outcome: 'nothing' | 'added' | 'changed' };
 
 export type MemoryContent = {
   v: 1;
@@ -49,6 +75,8 @@ export type MemoryContent = {
   revisedThrough: string | null;
   /** When "Erase everything" was last used. A revision begun before it is discarded. */
   erasedAt: string | null;
+  /** When the note was last looked over and what that did. Null until it first happens, and after an erase. */
+  lookedOver: LookedOver | null;
 };
 
 export const MAX_NOTE_LINES = 6;
@@ -56,10 +84,11 @@ export const MAX_LINE_LENGTH = 160;
 const MAX_REMOVED_KEPT = 40;
 
 export function emptyMemory(): MemoryContent {
-  return { v: 1, lines: [], removed: [], voicesCleared: {}, voicesClearedAll: null, revisedThrough: null, erasedAt: null };
+  return { v: 1, lines: [], removed: [], voicesCleared: {}, voicesClearedAll: null, revisedThrough: null, erasedAt: null, lookedOver: null };
 }
 
 const isString = (value: unknown): value is string => typeof value === 'string';
+const isTime = (value: unknown): value is string => isString(value) && !Number.isNaN(Date.parse(value));
 
 /** Reads the decrypted document. Anything missing or malformed becomes empty, never an error. */
 export function parseMemoryContent(json: string): MemoryContent {
@@ -77,7 +106,23 @@ export function parseMemoryContent(json: string): MemoryContent {
     for (const item of data.lines) {
       const id = (item as MemoryLine | null)?.id;
       const text = (item as MemoryLine | null)?.text;
-      if (isString(id) && isString(text) && text.trim()) lines.push({ id, text: text.trim() });
+      if (!isString(id) || !isString(text) || !text.trim()) continue;
+      const line: MemoryLine = { id, text: text.trim() };
+      // The hidden dates are kept only when they are real times. A line
+      // without them (written before build 16) is simply undated.
+      const firstAt = (item as MemoryLine).firstAt;
+      const lastAt = (item as MemoryLine).lastAt;
+      if (isTime(firstAt)) line.firstAt = firstAt;
+      if (isTime(lastAt)) line.lastAt = lastAt;
+      lines.push(line);
+    }
+  }
+
+  let lookedOver: LookedOver | null = null;
+  if (data.lookedOver && typeof data.lookedOver === 'object') {
+    const { at, outcome } = data.lookedOver as Record<string, unknown>;
+    if (isTime(at) && (outcome === 'nothing' || outcome === 'added' || outcome === 'changed')) {
+      lookedOver = { at, outcome };
     }
   }
 
@@ -96,6 +141,7 @@ export function parseMemoryContent(json: string): MemoryContent {
     voicesClearedAll: isString(data.voicesClearedAll) ? data.voicesClearedAll : null,
     revisedThrough: isString(data.revisedThrough) ? data.revisedThrough : null,
     erasedAt: isString(data.erasedAt) ? data.erasedAt : null,
+    lookedOver,
   };
 }
 
@@ -247,34 +293,113 @@ export function deriveVoiceLines(entries: ChosenVoice[], content: MemoryContent)
 // ---------------------------------------------------------------------------
 
 /**
- * The part of the companion's instructions that carries what is remembered.
+ * Roughly how long ago, in the loose words a person would use. Deliberately
+ * vague: the companion is never given a date or a count to quote.
+ */
+export function roughlyAgo(iso: string, now: Date): string | null {
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return null;
+  const days = Math.max(0, (now.getTime() - then) / 86_400_000);
+  if (days < 2) return 'in the last day or two';
+  if (days < 7) return 'a few days ago';
+  if (days < 11) return 'about a week ago';
+  if (days < 18) return 'a couple of weeks ago';
+  if (days < 35) return 'a few weeks ago';
+  if (days < 50) return 'about a month ago';
+  if (days < 75) return 'a couple of months ago';
+  if (days < 150) return 'a few months ago';
+  if (days < 330) return 'several months ago';
+  if (days < 550) return 'about a year ago';
+  return 'more than a year ago';
+}
+
+/** Where in a conversation the note is being given. Each gets its own instructions. */
+export type MemoryUse = 'opening' | 'voices' | 'reply';
+
+/** A note line as given to the AI: its words, and when it came up if that is known. */
+export type NoteLineForPrompt = string | { text: string; firstAt?: string; lastAt?: string };
+
+const MEMORY_PREAMBLE = [
+  'What you remember from earlier conversations:',
+  'The lines below are a short note kept from this person\'s earlier conversations with you. The person can read this note in the app, remove any line of it, and pause it. It is written in the second person because they read it; "you" in it means them.',
+];
+
+const NOTE_HEADING = 'What they have seemed to be carrying, or have liked to explore:';
+
+/**
+ * The part of the AI's instructions that carries what is remembered.
  * Returns null when there is nothing to give, so the caller can tell whether
  * memory was actually used.
+ *
+ * `use` says which step of the conversation it is for (default: the
+ * companion's replies):
+ *  - 'opening': the first acknowledgment and question. Note lines only.
+ *  - 'voices': choosing the four voices. Note lines only, as background; the
+ *    traditions chosen before are left out on purpose so the set stays varied.
+ *  - 'reply': the companion's own replies. Note lines with roughly how long
+ *    ago each came up, and the traditions chosen before.
  */
-export function buildMemoryPromptSection(noteLines: string[], voiceLines: string[]): string | null {
-  const note = noteLines.map((line) => line.trim()).filter(Boolean);
-  const voices = voiceLines.map((line) => line.trim()).filter(Boolean);
+export function buildMemoryPromptSection(
+  noteLines: NoteLineForPrompt[],
+  voiceLines: string[],
+  options: { use?: MemoryUse; now?: Date } = {}
+): string | null {
+  const use = options.use ?? 'reply';
+  const now = options.now ?? new Date();
+  const note = noteLines
+    .map((line) => (typeof line === 'string' ? { text: line } : line))
+    .map((line) => ({ ...line, text: line.text.trim() }))
+    .filter((line) => line.text);
+  const voices = use === 'reply' ? voiceLines.map((line) => line.trim()).filter(Boolean) : [];
   if (note.length === 0 && voices.length === 0) return null;
 
-  const parts = [
-    'What you remember from earlier conversations:',
-    'The lines below are a short note kept from this person\'s earlier conversations with you. The person can read this note in the app, remove any line of it, and pause it. It is written in the second person because they read it; "you" in it means them.',
-  ];
+  const when = (line: { firstAt?: string; lastAt?: string }): string => {
+    if (use !== 'reply') return '';
+    const first = line.firstAt ? roughlyAgo(line.firstAt, now) : null;
+    const last = line.lastAt ? roughlyAgo(line.lastAt, now) : null;
+    if (first && last && first !== last) return ` (first came up ${first}; came up again ${last})`;
+    if (first || last) return ` (came up ${last ?? first})`;
+    return '';
+  };
+
+  const parts = [...MEMORY_PREAMBLE];
   if (note.length > 0) {
-    parts.push(`What they have seemed to be carrying:\n${note.map((line) => `- ${line}`).join('\n')}`);
+    parts.push(`${NOTE_HEADING}\n${note.map((line) => `- ${line.text}${when(line)}`).join('\n')}`);
   }
   if (voices.length > 0) {
     parts.push(`Voices they have chosen before:\n${voices.map((line) => `- ${line}`).join('\n')}`);
   }
-  parts.push(
-    `How to hold it:
+
+  if (use === 'opening') {
+    parts.push(
+      `How to hold it here:
+- This is the first thing you say today, and what they wrote today comes first. If today's entry does not clearly touch something in the note, write exactly as you would with no note at all.
+- Only when today's entry clearly touches a line of the note, your one question may recognise that this is not new: ask it so the person can wave it away, for example by wondering whether this is the same weight they have been carrying or something different. Do this at most once, inside your single question. It never adds a second question and never makes your reply longer.
+- Never recite the note, never list what is in it, and never bring up a line that today's entry has not touched.
+- Never point at yourself or at remembering. No "I remember", "last time", "you told me", "as you said before", and no mention of a note or of memory.
+- Never presume. Don't speak as though you know this person, their history or what they "always" do. The note is a few guesses from before; it may be wrong or out of date, and if today differs from it, today is right.
+- It gives you no authority and no special insight.`
+    );
+  } else if (use === 'voices') {
+    parts.push(
+      `How to use it here:
+- The note is background only. It can help you understand what today's words are about, so the passages you choose speak to this person's situation. What they wrote today comes first: choose for today, not for the note.
+- Keep the passages varied exactly as instructed above: at least 3-4 different traditions. The note is no reason to tilt the set toward any tradition or thinker.
+- Never mention the note, or anything in it that today's words have not touched, in the lead-in sentence, the context or the reflection questions. Nothing you write should point at remembering.
+- Never presume. The note is a few guesses from before; it may be wrong or out of date, and it gives you no authority and no special insight.`
+    );
+  } else {
+    parts.push(
+      `How to hold it:
 - Hold it lightly. It is a few guesses from before, it may be wrong or out of date, and it is far less than the person's life. What they write today always comes first, and if today differs from the note, today is right.
-- Let it shape how you listen, and which voice you reach for if you bring one: you can recognise something that has come up before, and lean toward a tradition they have chosen before without keeping to it.
+- Let it shape how you listen, and which voice you reach for when you bring one: you can recognise something that has come up before, and lean a little toward a tradition they have chosen before, without keeping to it.
 - Never recite the note or list what you remember. Don't open with it, and don't bring up something from it that today's conversation has not touched.
 - Never presume. Don't speak as though you know this person, their history or what they "always" do. If something from the note seems to bear on what they just said, you may wonder about it once, in a few plain words, as a question they can wave away.
+- The times in brackets are rough. If it helps, you may say roughly how long ago something came up ("a few weeks ago"), in those loose words only: never a date, a count, or more precision than you were given.
 - It gives you no authority and no special insight. You are still only a companion who has listened before.
 - If they ask what you remember, tell them plainly and briefly, and say they can see and change it on the "What Pania remembers" page.`
-  );
+    );
+  }
   return parts.join('\n\n');
 }
 
@@ -291,6 +416,7 @@ You will be given the note as it stands, lines the person has removed from it, a
 
 What the note is:
 - A few plain sentences about what the person seems to be carrying: the concerns, questions or situations they keep returning to. It is not a summary of the conversation and not a record of everything they have said.
+- It may also keep the questions and subjects the person likes to explore: what they have said they want to think about, or have chosen to come back to. These are worded just as tentatively ("You've been curious about what forgiveness asks of you.", "You've wanted to think more about how to rest.") and every rule below applies to them too.
 - At most ${MAX_NOTE_LINES} lines; fewer is better. Each line is one short sentence, under about 20 words, written to the person as "you".
 - Worded tentatively, as an impression that could be wrong: "You seem to be...", "You've wondered whether...", "Work has felt...". Never as a fact about who they are.
 
@@ -301,13 +427,14 @@ Rules:
 - Nothing about self-harm, suicide, abuse, violence or any crisis. If the conversation was about that, leave it out of the note entirely.
 - No names of people, no employers, places, dates, ages or anything that would identify the person or someone else. Say "your sister", not her name.
 - Nothing about which passages, thinkers or traditions were shown or chosen. That is kept elsewhere.
+- Nothing about how the person writes or uses the app: not how much or how little they write, how often they come, how they answer questions, or what kind of conversation they seem to prefer.
 - Never restore a removed line, in the same words or in other words. If the person removed it, that subject stays out, even if it came up again.
 - Keep the note short by rewriting it, not by adding to it: merge lines that say nearly the same thing, and drop lines that no longer seem current or that this conversation shows have passed. If the note is full, something old gives way.
 - A line that still seems right can stay exactly as it is.
 - If a line would break any rule above, leave it out. If nothing is worth keeping, the note is empty.
 
 How to answer:
-Write only the note. One line of the note per line of your answer, each starting with "- ". No heading, no numbering, no explanation, nothing before or after. If the note should be empty, write only the word ${EMPTY_NOTE_MARKER}.`;
+Write only the note. One line of the note per line of your answer. Start a line with "+ " when this conversation touched on it: every new line, every line you reworded, and any line you kept whose subject the person came back to here. Start a line with "- " when you are keeping it and this conversation did not touch on it. No heading, no numbering, no explanation, nothing before or after. If the note should be empty, write only the word ${EMPTY_NOTE_MARKER}.`;
 
 /** The message that goes with NOTE_REVISION_SYSTEM_PROMPT. */
 export function buildNoteRevisionMessage(noteLines: string[], removedLines: string[], transcript: string): string {
@@ -325,12 +452,16 @@ ${transcript}
 Write the note as it should now stand.`;
 }
 
+/** One line of the revised note, and whether this conversation touched on it. */
+export type RevisedLine = { text: string; cameUp: boolean };
+
 /**
- * Reads the model's answer into note lines.
+ * Reads the model's answer into note lines. A line starting with "+" came up
+ * in this conversation; one starting with "-" was kept without coming up.
  * Throws when the answer is not in the agreed form, so a muddled answer
  * leaves the note as it was instead of wiping or corrupting it.
  */
-export function parseRevisedNote(reply: string): string[] {
+export function parseRevisedLines(reply: string): RevisedLine[] {
   const rows = reply
     .split('\n')
     .map((row) => row.trim())
@@ -338,20 +469,27 @@ export function parseRevisedNote(reply: string): string[] {
   if (rows.length === 0) throw new Error('Note revision was empty');
   if (rows.length === 1 && rows[0].replace(/[.\s]/g, '').toUpperCase() === EMPTY_NOTE_MARKER) return [];
 
-  const lines: string[] = [];
+  const lines: RevisedLine[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
-    const match = row.match(/^[-\u2022*]\s+(.*)$/);
+    const match = row.match(/^([-+\u2022*])\s+(.*)$/);
     if (!match) throw new Error('Note revision was not in the expected form');
-    const text = match[1].replace(/\s+/g, ' ').trim();
+    const text = match[2].replace(/\s+/g, ' ').trim();
     const key = normaliseLine(text);
     if (!key || seen.has(key)) continue;
     if (text.length > MAX_LINE_LENGTH) continue; // not a short line: leave it out
     seen.add(key);
-    lines.push(text);
+    lines.push({ text, cameUp: match[1] === '+' });
   }
   return lines.slice(0, MAX_NOTE_LINES);
 }
+
+/** As parseRevisedLines, giving only the words of each line. */
+export function parseRevisedNote(reply: string): string[] {
+  return parseRevisedLines(reply).map((line) => line.text);
+}
+
+const later = (a: string | undefined, b: string): string => (a && Date.parse(a) > Date.parse(b) ? a : b);
 
 /**
  * Puts a revised note into the stored document.
@@ -361,31 +499,96 @@ export function parseRevisedNote(reply: string): string[] {
  * the page in between, so:
  *  - if they erased everything meanwhile, the revision is thrown away;
  *  - any line they have removed (before or meanwhile) is dropped.
- * A line whose words are unchanged keeps its id.
+ * A line whose words are unchanged keeps its id and the time it first came up.
+ *
+ * The hidden dates: a line with new wording first came up at the time of the
+ * conversation (`savedAt`, else `nowIso`). A reworded line counts as new,
+ * because there is no telling which old line it came from; that can make
+ * something seem more recent than it is, never older. A kept line's "last
+ * came up" moves only when the model marked it as touched on.
+ *
+ * With `nowIso`, the pass is also recorded as the last time the note was
+ * looked over, with what it did.
  */
 export function applyRevision(
   current: MemoryContent,
   startedFrom: MemoryContent,
-  revisedLines: string[],
+  revisedLines: (string | RevisedLine)[],
   savedAt: string | null,
-  newId: () => string
+  newId: () => string,
+  nowIso?: string
 ): MemoryContent {
   if (current.erasedAt !== startedFrom.erasedAt) return current;
 
+  const at = isTime(savedAt) ? savedAt : isTime(nowIso) ? nowIso : undefined;
   const removed = new Set(current.removed.map(normaliseLine));
   const existing = new Map(current.lines.map((line) => [normaliseLine(line.text), line]));
   const lines: MemoryLine[] = [];
   const seen = new Set<string>();
-  for (const text of revisedLines) {
+  let added = false;
+  for (const revisedLine of revisedLines) {
+    const { text, cameUp } = typeof revisedLine === 'string' ? { text: revisedLine, cameUp: false } : revisedLine;
     const key = normaliseLine(text);
     if (!key || removed.has(key) || seen.has(key)) continue;
+    if (lines.length >= MAX_NOTE_LINES) break;
     seen.add(key);
-    lines.push(existing.get(key) ?? { id: newId(), text });
+    const kept = existing.get(key);
+    if (kept) {
+      lines.push(cameUp && at ? { ...kept, lastAt: later(kept.lastAt, at) } : kept);
+    } else {
+      added = true;
+      lines.push(at ? { id: newId(), text, firstAt: at, lastAt: at } : { id: newId(), text });
+    }
   }
 
+  const outcome: LookedOver['outcome'] = added ? 'added' : lines.length !== current.lines.length ? 'changed' : 'nothing';
   const revisedThrough =
     savedAt && (!current.revisedThrough || savedAt > current.revisedThrough) ? savedAt : current.revisedThrough;
-  return { ...current, lines: lines.slice(0, MAX_NOTE_LINES), revisedThrough };
+  return {
+    ...current,
+    lines,
+    revisedThrough,
+    lookedOver: isTime(nowIso) ? { at: nowIso, outcome } : current.lookedOver,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// "Last looked over", as the page says it
+// ---------------------------------------------------------------------------
+
+const sameDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+
+/**
+ * The small line under the remembered lines, or null when the note has never
+ * been looked over. Times are on the person's own clock (the device's time
+ * zone and its 12- or 24-hour setting).
+ * Figma: Pania file, "App: decisions", "Last looked over - C footnote that
+ * says what changed (Chosen)": "Last looked over today at 3:40 PM. Nothing
+ * new was added."
+ */
+export function describeLookedOver(
+  lookedOver: LookedOver | null,
+  now: Date,
+  format: { time?: (date: Date) => string; day?: (date: Date) => string } = {}
+): string | null {
+  if (!lookedOver) return null;
+  const at = new Date(lookedOver.at);
+  if (Number.isNaN(at.getTime())) return null;
+
+  const time = (format.time ?? ((date) => date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })))(at);
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  // A time slightly ahead of this phone's clock (set on another device) still reads as today.
+  const day =
+    sameDay(at, now) || at.getTime() > now.getTime()
+      ? 'today'
+      : sameDay(at, yesterday)
+        ? 'yesterday'
+        : `on ${(format.day ?? ((date) => date.toLocaleDateString(undefined, { month: 'long', day: 'numeric' })))(at)}`;
+  // The design gives the words for when nothing was added. The other
+  // sentence is a wording call for David (listed in the pull request).
+  const what = lookedOver.outcome === 'added' ? 'Something new was added.' : 'Nothing new was added.';
+  return `Last looked over ${day} at ${time}. ${what}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -518,6 +721,8 @@ export async function reviseNote(
     /** Sends the request to the model and returns its answer as text. */
     askModel: (system: string, message: string) => Promise<string>;
     newId: () => string;
+    /** The time now, as ISO text. Optional; for tests. */
+    now?: () => string;
     /**
      * Runs the final read-and-save in turn with the person's own changes on
      * the page, so the two cannot build on the same copy. Optional.
@@ -539,13 +744,14 @@ export async function reviseNote(
         conversation.transcript
       )
     );
-    const revised = parseRevisedNote(answer);
+    const revised = parseRevisedLines(answer);
+    const lookedOverAt = deps.now ? deps.now() : new Date().toISOString();
 
     // Paused or erased while the model was answering: the revision is dropped.
     let dropped = false;
     const save = () =>
       changeMemory(deps, (current, paused) => {
-        const next = paused ? null : applyRevision(current, started.content, revised, conversation.savedAt, deps.newId);
+        const next = paused ? null : applyRevision(current, started.content, revised, conversation.savedAt, deps.newId, lookedOverAt);
         if (!next || next === current) {
           dropped = true;
           return null;

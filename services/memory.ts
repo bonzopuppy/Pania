@@ -131,17 +131,37 @@ export function voiceLinesFor(entries: ChosenVoice[], content: MemoryContent): V
 }
 
 /**
- * What to give the companion for a conversation, or null when there is
- * nothing to give: remembering is paused, this phone has no key, nothing is
- * remembered yet, or memory could not be reached.
+ * What Pania remembers, written out for each of the three AI steps of a
+ * conversation. A step's value is null when there is nothing to give it.
  */
-export async function loadMemoryForConversation(entries: ChosenVoice[]): Promise<string | null> {
+export type ConversationMemory = {
+  /** For the opening acknowledgment and question. */
+  opening: string | null;
+  /** For choosing the four voices. */
+  voices: string | null;
+  /** For the companion's own replies. */
+  reply: string | null;
+};
+
+export const NO_CONVERSATION_MEMORY: ConversationMemory = { opening: null, voices: null, reply: null };
+
+/**
+ * What to give the AI during a conversation. Every step is null when there is
+ * nothing to give: remembering is paused, this phone has no key, nothing is
+ * remembered yet, or memory could not be reached. The conversation then runs
+ * exactly as it does with no memory at all.
+ */
+export async function loadMemoryForConversation(entries: ChosenVoice[]): Promise<ConversationMemory> {
   const state = await loadMemory();
-  if (state.status !== 'ready' || state.paused) return null;
-  return buildMemoryPromptSection(
-    state.content.lines.map((line) => line.text),
-    deriveVoiceLines(entries, state.content).map((line) => line.text)
-  );
+  if (state.status !== 'ready' || state.paused) return NO_CONVERSATION_MEMORY;
+  const note = state.content.lines;
+  const voices = deriveVoiceLines(entries, state.content).map((line) => line.text);
+  const now = new Date();
+  return {
+    opening: buildMemoryPromptSection(note, voices, { use: 'opening', now }),
+    voices: buildMemoryPromptSection(note, voices, { use: 'voices', now }),
+    reply: buildMemoryPromptSection(note, voices, { use: 'reply', now }),
+  };
 }
 
 /**

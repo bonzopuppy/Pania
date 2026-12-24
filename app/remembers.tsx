@@ -19,12 +19,14 @@ import {
   setRememberingPaused,
   voiceLinesFor,
 } from '@/services/memory';
-import { hasAnythingStored } from '@/services/memoryRules';
+import { describeLookedOver, hasAnythingStored } from '@/services/memoryRules';
 
 // Figma: Pania file, "App: decisions", "What Pania remembers: options (draft
 // by Claude)", frames 2 "The page, remembering on" and 3 "The page, paused".
 // Headings are Gambarino (the draft shows Figtree only because Gambarino was
 // not available in Figma).
+// The line under the remembered lines: same page, "Last looked over - C
+// footnote that says what changed (Chosen)".
 const TEXT = '#282621';
 const TEXT_SOFT = 'rgba(40, 38, 33, 0.72)';
 const CARD_GRADIENT = ['rgba(255, 255, 255, 0.70)', 'rgba(255, 255, 255, 0.51)'] as const;
@@ -73,6 +75,10 @@ export default function RemembersScreen() {
   const paused = ready?.paused ?? false;
   const noteLines = ready?.content.lines ?? [];
   const voiceLines = ready ? voiceLinesFor(chosenVoices, ready.content) : [];
+  // When the note was last looked over, on this device's own clock. Nothing
+  // is shown until it has been looked over at least once.
+  const lookedOver = ready ? describeLookedOver(ready.content.lookedOver, new Date()) : null;
+  const canErase = !!ready && hasAnythingStored(ready.content, voiceLines);
   const lines = [
     ...noteLines.map((line) => ({
       id: line.id,
@@ -164,12 +170,18 @@ export default function RemembersScreen() {
           )}
         </Card>
 
-        {ready && hasAnythingStored(ready.content, voiceLines) && (
+        {lookedOver && <Text style={[styles.lookedOver, { fontFamily: Fonts.sansMedium }]}>{lookedOver}</Text>}
+
+        {canErase && (
           <Pressable
             onPress={confirmErase}
             disabled={busy}
             accessibilityRole="button"
-            style={({ pressed }) => [styles.eraseButton, pressed && styles.eraseButtonPressed]}
+            style={({ pressed }) => [
+              styles.eraseButton,
+              lookedOver ? styles.eraseButtonAfterFootnote : null,
+              pressed && styles.eraseButtonPressed,
+            ]}
           >
             <Text style={[styles.eraseText, { fontFamily: Fonts.sansSemiBold }]}>Erase everything</Text>
           </Pressable>
@@ -290,6 +302,15 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: 'rgba(40, 38, 33, 0.12)',
   },
+  // Figma: 13pt Figtree Medium in the soft text colour, centred, 313 wide
+  // (24 in from each side of the cards), 16 below the lines.
+  lookedOver: {
+    fontSize: 13,
+    lineHeight: 17.55,
+    color: TEXT_SOFT,
+    textAlign: 'center',
+    paddingHorizontal: 24,
+  },
   // Figma: 24 between the lines and the button (the list's own gap is 16).
   eraseButton: {
     height: 48,
@@ -300,6 +321,10 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.72)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  // Figma: 19 between the footnote and the button (the list's own gap is 16).
+  eraseButtonAfterFootnote: {
+    marginTop: 3,
   },
   eraseButtonPressed: {
     backgroundColor: 'rgba(255, 255, 255, 0.5)',
