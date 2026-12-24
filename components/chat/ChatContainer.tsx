@@ -1,12 +1,10 @@
 import React, { useEffect, useCallback, useState, useRef } from 'react';
-import { View, StyleSheet, Keyboard, Alert, Modal, Pressable, Text } from 'react-native';
+import { View, StyleSheet, Keyboard, Alert } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Colors, Fonts, Spacing, BorderRadius, Typography } from '@/constants/theme';
-import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useChat, ChatStage } from '@/contexts/ChatContext';
 import { aiService, AITimeoutError, Passage } from '@/services/ai';
-import { getUserName, getUserId, clearOnboarding } from '@/services/storage';
+import { getUserName, getUserId } from '@/services/storage';
 import { saveJournalEntry, updateJournalEntry, getJournalEntry, CreateJournalEntryParams, ConversationData } from '@/services/journal';
 import { buildCompanionTranscript } from '@/services/companion';
 import { supabase } from '@/services/supabase';
@@ -15,7 +13,6 @@ import {
   getEncryptionKeyState,
   subscribeToEncryptionKeyState,
 } from '@/services/encryption';
-import { resetEverything } from '@/services/debug';
 import { router } from 'expo-router';
 import SignupModal from '@/components/SignupModal';
 
@@ -60,9 +57,6 @@ interface ChatContainerProps {
 
 export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatContainerProps) {
   const insets = useSafeAreaInsets();
-  const colorScheme = useColorScheme() ?? 'light';
-  const colors = Colors[colorScheme];
-  const fonts = Fonts;
 
   const {
     state,
@@ -95,7 +89,6 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const [showSignupModal, setShowSignupModal] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [showDevMenu, setShowDevMenu] = useState(false);
   // Set when an AI call has failed (after one quiet retry). Drives the note above the text box.
   const [aiFailure, setAiFailure] = useState<{ call: AiCall; wordsSaved: boolean } | null>(null);
   // The companion's reply while it is being written. It lives here, outside the
@@ -144,10 +137,6 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
       stop();
     };
   }, []);
-
-  // For triple-tap dev menu
-  const tapCountRef = useRef(0);
-  const lastTapRef = useRef(0);
 
   // Ref for chat input
   const chatInputRef = useRef<ChatInputRef>(null);
@@ -708,62 +697,6 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     state.messages.some((m, index) => index > voiceCardsIndex && m.type === 'voices_declined');
   const voicesFolded = voicesSetAside && !voicesShownAgain;
 
-  // Triple-tap for dev menu, also dismisses keyboard on tap
-  const handleGreetingPress = () => {
-    // Dismiss keyboard on any tap in the chat area
-    Keyboard.dismiss();
-
-    const now = Date.now();
-    if (now - lastTapRef.current < 500) {
-      tapCountRef.current += 1;
-      if (tapCountRef.current >= 3) {
-        setShowDevMenu(true);
-        tapCountRef.current = 0;
-      }
-    } else {
-      tapCountRef.current = 1;
-    }
-    lastTapRef.current = now;
-  };
-
-  const handleResetOnboarding = async () => {
-    Alert.alert(
-      'Reset Onboarding',
-      'This will clear your name and show the welcome screen on next launch.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Reset',
-          style: 'destructive',
-          onPress: async () => {
-            await clearOnboarding();
-            setShowDevMenu(false);
-            router.replace('/welcome');
-          },
-        },
-      ]
-    );
-  };
-
-  const handleResetEverything = async () => {
-    Alert.alert(
-      'Reset Everything',
-      'This will clear ALL data including auth, local storage, and flow tracking.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Reset All',
-          style: 'destructive',
-          onPress: async () => {
-            await resetEverything();
-            setShowDevMenu(false);
-            router.replace('/welcome');
-          },
-        },
-      ]
-    );
-  };
-
   // Determine if input should be shown
   // After an AI failure the text box is always reachable, whatever stage the failure left us in.
   const showInput = !!aiFailure || state.stage === 'awaiting_input' || state.stage === 'awaiting_response' || state.stage === 'showing_voices' || state.stage === 'voice_selected' || state.stage === 'reflection_acknowledged';
@@ -822,110 +755,6 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
         mode="save"
       />
 
-      {/* Dev Menu Modal */}
-      <Modal
-        visible={showDevMenu}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowDevMenu(false)}
-      >
-        <Pressable
-          style={styles.modalOverlay}
-          onPress={() => setShowDevMenu(false)}
-        >
-          <View
-            style={[
-              styles.devMenuContainer,
-              {
-                backgroundColor: colors.backgroundCard,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.devMenuTitle,
-                {
-                  color: colors.text,
-                  fontFamily: fonts?.sans,
-                },
-              ]}
-            >
-              Dev Menu
-            </Text>
-
-            <Pressable
-              onPress={handleResetOnboarding}
-              style={({ pressed }) => [
-                styles.devMenuItem,
-                {
-                  backgroundColor: pressed ? colors.backgroundInput : 'transparent',
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.devMenuItemText,
-                  {
-                    color: colors.textSecondary,
-                    fontFamily: fonts?.sans,
-                  },
-                ]}
-              >
-                Reset Onboarding
-              </Text>
-            </Pressable>
-
-            <View style={[styles.devMenuDivider, { backgroundColor: colors.divider }]} />
-
-            <Pressable
-              onPress={handleResetEverything}
-              style={({ pressed }) => [
-                styles.devMenuItem,
-                {
-                  backgroundColor: pressed ? colors.backgroundInput : 'transparent',
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.devMenuItemText,
-                  {
-                    color: '#ff4444',
-                    fontFamily: fonts?.sans,
-                  },
-                ]}
-              >
-                Reset Everything
-              </Text>
-            </Pressable>
-
-            <View style={[styles.devMenuDivider, { backgroundColor: colors.divider }]} />
-
-            <Pressable
-              onPress={() => setShowDevMenu(false)}
-              style={({ pressed }) => [
-                styles.devMenuItem,
-                {
-                  backgroundColor: pressed ? colors.backgroundInput : 'transparent',
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.devMenuItemText,
-                  {
-                    color: colors.textMuted,
-                    fontFamily: fonts?.sans,
-                  },
-                ]}
-              >
-                Close
-              </Text>
-            </Pressable>
-          </View>
-        </Pressable>
-      </Modal>
 
       {/* Chat Messages */}
       <View style={styles.chatArea}>
@@ -940,7 +769,6 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
           onNoneSelected={handleNoneSelected}
           voicesFolded={voicesFolded}
           onShowVoicesAgain={() => setVoicesShownAgain(true)}
-          onBackgroundPress={handleGreetingPress}
           showPromptChips={showPromptChips}
           isSaving={isSaving}
           isSaved={state.isSaved}
@@ -985,38 +813,5 @@ const styles = StyleSheet.create({
   },
   chatArea: {
     flex: 1,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: Spacing.xl,
-  },
-  devMenuContainer: {
-    width: '100%',
-    maxWidth: 300,
-    borderRadius: BorderRadius.lg,
-    borderWidth: 1,
-    padding: Spacing.md,
-  },
-  devMenuTitle: {
-    fontSize: Typography.body.fontSize,
-    fontWeight: '600',
-    textAlign: 'center',
-    marginBottom: Spacing.md,
-  },
-  devMenuItem: {
-    paddingVertical: Spacing.md,
-    paddingHorizontal: Spacing.sm,
-    borderRadius: BorderRadius.sm,
-  },
-  devMenuItemText: {
-    fontSize: Typography.body.fontSize,
-    textAlign: 'center',
-  },
-  devMenuDivider: {
-    height: 1,
-    marginVertical: Spacing.xs,
   },
 });

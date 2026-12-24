@@ -16,6 +16,25 @@ A daily companion app that listens to what's happening in your life, asks though
    npx expo start
    ```
 
+### Development never uses the live service
+
+A development build that is pointed at the live Pania service stops itself
+with an error screen before it can sign in or save anything. Run against a
+database on your own computer instead:
+
+```bash
+supabase start
+```
+
+```bash
+cp .env.example .env.local
+```
+
+Then paste the local key into `.env.local` and start the app on its own port.
+The full steps, including how to run one bundler per worktree and how to read
+the `[Pania dev]` lines in the log, are in
+[docs/setup/LOCAL-DEVELOPMENT.md](./docs/setup/LOCAL-DEVELOPMENT.md).
+
 In the output, you'll find options to open the app in a
 
 - [development build](https://docs.expo.dev/develop/development-builds/introduction/)

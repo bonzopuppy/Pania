@@ -2,8 +2,42 @@ import { createClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
+import { checkBackend } from './backendGuard';
+
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
+
+// Development builds only (PAN-68). In a release build __DEV__ is false, this
+// whole block is skipped, and the app starts exactly as it always has.
+//
+// A development build pointed at the live service stops here, before a client
+// exists, so it cannot sign in, read or save anything there. Every other part
+// of the app reaches the backend through this file, so stopping here stops all
+// of it. The rules are in services/backendGuard.ts.
+if (__DEV__) {
+  const backend = checkBackend({
+    isDev: true,
+    url: process.env.EXPO_PUBLIC_SUPABASE_URL,
+    allowLiveInDev: process.env.EXPO_PUBLIC_ALLOW_LIVE_IN_DEV,
+  });
+
+  // Which checkout this JavaScript was bundled from. Set by metro.config.js.
+  // Simulator builds from different worktrees can end up loading each other's
+  // code when they share one Metro server; this line shows which one you got.
+  console.log(
+    `[Pania dev] JavaScript from: ${process.env.EXPO_PUBLIC_DEV_PROJECT_ROOT || 'unknown (restart Metro to pick this up)'}`
+  );
+
+  if (!backend.allowed) {
+    console.error(`[Pania dev] ${backend.message}`);
+    throw new Error(backend.message);
+  }
+  if (backend.kind === 'live') {
+    console.warn(`[Pania dev] ${backend.message}`);
+  } else {
+    console.log(`[Pania dev] ${backend.message}`);
+  }
+}
 
 // Check if we're in a browser environment (not SSR)
 const isBrowser = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
