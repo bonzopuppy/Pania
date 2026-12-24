@@ -25,8 +25,8 @@ const CardColors = {
 // Figma: Pania file, "App: decisions", "Phone can't read earlier entries:
 // options (draft by Claude)". Shown in place of the person's own words, and of
 // the companion's, when this phone cannot open the entry.
-const CANT_BE_SHOWN = "Can't be shown on this phone";
-const CONVERSATION_CANT_BE_SHOWN = "This conversation can't be shown on this phone.";
+const CANT_BE_SHOWN = "Can't be shown on this device";
+const CONVERSATION_CANT_BE_SHOWN = "This conversation can't be shown on this device.";
 
 // "9:41 AM" in the device's local time
 function formatEntryTime(dateString: string): string {

@@ -60,11 +60,11 @@ export default function KeyMissingCard({
     // No Figma frame for this case: the same card, with wording of our own.
     content = (
       <>
-        {heading("This phone couldn't check your journal")}
+        {heading("This device couldn't check your journal")}
         {body(
           "Something got in the way of checking for the key to your journal, so your entries can't be shown or saved right now. Anything you have written before is safe."
         )}
-        {body('Check that this phone is online, then check again.')}
+        {body('Check that this device is online, then check again.')}
         {checkAgain}
       </>
     );
@@ -73,25 +73,25 @@ export default function KeyMissingCard({
       <>
         {heading("If the key doesn't arrive")}
         {body(
-          'Check that iCloud Keychain is on, and that this phone uses the same Apple account as the phone you wrote on. Then check again.'
+          'Check that iCloud Keychain is on, and that this device uses the same Apple account as the device you wrote on. Then check again.'
         )}
         {checkAgain}
         <View style={styles.divider} />
         {body(
-          "If that phone is gone and iCloud Keychain was never on, the key is gone too. No one can open those entries, and we're sorry. You can start fresh on this phone. Your earlier entries stay where they are, in case the key ever turns up."
+          "If that device is gone and iCloud Keychain was never on, the key is gone too. No one can open those entries, and we're sorry. You can start fresh on this device. Your earlier entries stay where they are, in case the key ever turns up."
         )}
-        {button(startingFresh ? 'Starting fresh…' : 'Start fresh on this phone', onStartFresh)}
+        {button(startingFresh ? 'Starting fresh…' : 'Start fresh on this device', onStartFresh)}
       </>
     );
   } else {
     content = (
       <>
-        {heading("This phone can't open your earlier entries yet")}
+        {heading("This device can't open your earlier entries yet")}
         {body(
-          "Your entries are safe. They are locked with a key that only you hold, and that key hasn't reached this phone. Pania never has it, so we can't unlock them for you."
+          "Your entries are safe. They are locked with a key that only you hold, and that key hasn't reached this device. Pania never has it, so we can't unlock them for you."
         )}
         {body(
-          'Turn on iCloud Keychain on this phone, with the same Apple account as the phone you wrote on. It can take a few minutes to arrive.'
+          'Turn on iCloud Keychain on this device, with the same Apple account as the device you wrote on. It can take a few minutes to arrive.'
         )}
         {checkAgain}
         <Pressable onPress={onMoreHelp} disabled={busy} hitSlop={8} accessibilityRole="button">
