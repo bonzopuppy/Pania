@@ -1,5 +1,9 @@
 -- Pania Database Setup
--- Run this in your Supabase SQL Editor: https://supabase.com/dashboard/project/YOUR_PROJECT/sql
+-- For a brand-new hosted Supabase project: run this in its SQL Editor.
+--
+-- For a local database you do not need this file: `supabase start` builds the
+-- same tables from supabase/migrations (see docs/setup/LOCAL-DEVELOPMENT.md).
+-- Keep the two in step: a table or column the app uses belongs in both.
 
 -- ============================================
 -- 1. Enable UUID extension (if not already enabled)
@@ -52,6 +56,9 @@ CREATE TABLE IF NOT EXISTS journal_entries (
   context TEXT,
   reflection_question TEXT,
   notes TEXT,
+  -- The whole conversation, encrypted on the device before it is sent, so it
+  -- is stored as text (ciphertext), not JSON.
+  conversation_data TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 

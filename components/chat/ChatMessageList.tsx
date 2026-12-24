@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { ScrollView, View, Text, StyleSheet, Keyboard, Pressable, Platform } from 'react-native';
+import { ScrollView, View, Text, StyleSheet, Keyboard, Platform } from 'react-native';
 import { Spacing, Fonts, Typography } from '@/constants/theme';
 import { ChatMessage } from '@/contexts/ChatContext';
 import { Passage } from '@/services/ai';
@@ -26,7 +26,6 @@ interface ChatMessageListProps {
   /** True once the person has set the voice cards aside: one quiet line stands in for them. */
   voicesFolded?: boolean;
   onShowVoicesAgain?: () => void;
-  onBackgroundPress?: () => void;
   showPromptChips?: boolean;
   isSaving?: boolean;
   isSaved?: boolean;
@@ -54,7 +53,6 @@ export default function ChatMessageList({
   onNoneSelected,
   voicesFolded = false,
   onShowVoicesAgain,
-  onBackgroundPress,
   showPromptChips = false,
   isSaving = false,
   isSaved = false,
@@ -242,11 +240,6 @@ export default function ChatMessageList({
         userName={userName}
       />
     );
-  };
-
-  const handleBackgroundTap = () => {
-    Keyboard.dismiss();
-    onBackgroundPress?.();
   };
 
   return (
