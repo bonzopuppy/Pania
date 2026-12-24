@@ -11,16 +11,19 @@ import {
   buildNoteRevisionMessage,
   changeMemory,
   deriveVoiceLines,
+  describeLookedOver,
   emptyMemory,
   eraseEverything,
   hasAnythingStored,
   parseMemoryContent,
+  parseRevisedLines,
   parseRevisedNote,
   pickConversationToCatchUp,
   readMemory,
   removeNoteLine,
   removeVoiceLine,
   reviseNote,
+  roughlyAgo,
   setMemoryPaused,
 } from '../memoryRules.ts';
 
@@ -519,4 +522,261 @@ test('only the part that exists is given', () => {
   const voicesOnly = buildMemoryPromptSection([], ['A voice line.']);
   assert.doesNotMatch(voicesOnly, /seemed to be carrying/);
   assert.match(voicesOnly, /Voices they have chosen before/);
+});
+
+// ---------------------------------------------------------------------------
+// Build 16: the hidden dates, "last looked over", and the note in every step
+// ---------------------------------------------------------------------------
+
+const NOW = '2026-12-24T23:40:00.000Z';
+
+test('a note written before build 16 (no dates, no looked-over record) still reads as it was', () => {
+  const old = JSON.stringify({
+    v: 1,
+    lines: [{ id: 'a', text: 'Work has felt heavy.' }],
+    removed: ['A removed line.'],
+    voicesCleared: { stoicism: '2026-12-01T00:00:00.000Z' },
+    voicesClearedAll: null,
+    revisedThrough: '2026-12-23T10:00:00.000Z',
+    erasedAt: null,
+  });
+  const content = parseMemoryContent(old);
+  assert.deepEqual(content.lines, [{ id: 'a', text: 'Work has felt heavy.' }]);
+  assert.deepEqual(content.removed, ['A removed line.']);
+  assert.equal(content.revisedThrough, '2026-12-23T10:00:00.000Z');
+  assert.equal(content.lookedOver, null);
+  assert.equal(content.v, 1);
+});
+
+test('the hidden dates and the looked-over record survive being stored and read back', () => {
+  const content = {
+    ...emptyMemory(),
+    lines: [{ id: 'a', text: 'Work has felt heavy.', firstAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-12-20T10:00:00.000Z' }],
+    lookedOver: { at: NOW, outcome: 'added' },
+  };
+  assert.deepEqual(parseMemoryContent(JSON.stringify(content)), content);
+});
+
+test('dates and looked-over records that are not real are dropped, and the line is kept', () => {
+  const content = parseMemoryContent(
+    JSON.stringify({
+      lines: [{ id: 'a', text: 'A line.', firstAt: 'last Tuesday', lastAt: 42 }],
+      lookedOver: { at: 'not a time', outcome: 'added' },
+    })
+  );
+  assert.deepEqual(content.lines, [{ id: 'a', text: 'A line.' }]);
+  assert.equal(content.lookedOver, null);
+  assert.equal(parseMemoryContent(JSON.stringify({ lookedOver: { at: NOW, outcome: 'rewrote it all' } })).lookedOver, null);
+});
+
+test('the answer says which lines this conversation touched on', () => {
+  assert.deepEqual(parseRevisedLines('+ Work has felt heavy.\n- An older line.'), [
+    { text: 'Work has felt heavy.', cameUp: true },
+    { text: 'An older line.', cameUp: false },
+  ]);
+  assert.deepEqual(parseRevisedNote('+ Work has felt heavy.\n- An older line.'), ['Work has felt heavy.', 'An older line.']);
+  assert.match(NOTE_REVISION_SYSTEM_PROMPT, /Start a line with "\+ " when this conversation touched on it/);
+});
+
+test('a revision dates its lines: new ones from the conversation, kept ones only when they came up again', async () => {
+  const before = {
+    ...emptyMemory(),
+    lines: [
+      { id: 'a', text: 'Work has felt heavy.', firstAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:00.000Z' },
+      { id: 'b', text: 'An older line.', firstAt: '2026-10-01T10:00:00.000Z', lastAt: '2026-10-01T10:00:00.000Z' },
+      { id: 'c', text: 'A line from before dates were kept.' },
+    ],
+  };
+  const server = fakeServer({ row: rowHolding(before) });
+  const model = stubModel('+ Work has felt heavy.\n- An older line.\n+ A line from before dates were kept.\n+ You seem unsure about the move.');
+
+  const outcome = await reviseNote({ ...server.deps, askModel: model.ask, newId, now: () => NOW }, CONVERSATION);
+
+  assert.equal(outcome, 'revised');
+  const [work, older, undated, move] = server.stored().lines;
+  // Came up again: first stays, last moves to this conversation.
+  assert.deepEqual(work, { id: 'a', text: 'Work has felt heavy.', firstAt: '2026-11-20T10:00:00.000Z', lastAt: CONVERSATION.savedAt });
+  // Kept without coming up: untouched.
+  assert.deepEqual(older, before.lines[1]);
+  // An undated line that comes up again gains only "last"; nothing is invented for "first".
+  assert.deepEqual(undated, { id: 'c', text: 'A line from before dates were kept.', lastAt: CONVERSATION.savedAt });
+  // New: first and last are this conversation.
+  assert.equal(move.firstAt, CONVERSATION.savedAt);
+  assert.equal(move.lastAt, CONVERSATION.savedAt);
+});
+
+test('a conversation taken in late never moves "last came up" backwards', () => {
+  const current = { ...emptyMemory(), lines: [{ id: 'a', text: 'One.', firstAt: '2026-12-01T00:00:00.000Z', lastAt: '2026-12-20T00:00:00.000Z' }] };
+  const next = applyRevision(current, current, [{ text: 'One.', cameUp: true }], '2026-12-10T00:00:00.000Z', newId, NOW);
+  assert.equal(next.lines[0].lastAt, '2026-12-20T00:00:00.000Z');
+});
+
+test('each pass records when the note was last looked over and what it did', async () => {
+  const cases = [
+    ['- Work has felt heavy.\n- An old concern.', 'nothing'],
+    ['- Work has felt heavy.\n- An old concern.\n+ You seem unsure about the move.', 'added'],
+    ['+ Work has felt heavier since the move.\n- An old concern.', 'added'], // reworded counts as new wording
+    ['- Work has felt heavy.', 'changed'], // only dropped
+    [EMPTY_NOTE_MARKER, 'changed'],
+  ];
+  for (const [answer, outcome] of cases) {
+    const server = fakeServer({ row: rowHolding(withLines('Work has felt heavy.', 'An old concern.')) });
+    await reviseNote({ ...server.deps, askModel: stubModel(answer).ask, newId, now: () => NOW }, CONVERSATION);
+    assert.deepEqual(server.stored().lookedOver, { at: NOW, outcome }, answer);
+  }
+});
+
+test('a pass that fails, or happens while paused, does not count as looking the note over', async () => {
+  const failed = fakeServer({ row: rowHolding(withLines('One.')) });
+  await reviseNote({ ...failed.deps, askModel: stubModel('Sure! Here is the note.').ask, newId, now: () => NOW }, CONVERSATION);
+  assert.equal(failed.stored().lookedOver, null);
+
+  const paused = fakeServer({ row: rowHolding(withLines('One.'), { paused: true }) });
+  await reviseNote({ ...paused.deps, askModel: stubModel('- One.').ask, newId, now: () => NOW }, CONVERSATION);
+  assert.equal(paused.stored().lookedOver, null);
+});
+
+test('a removed line is still never restored, with dates in play, and is not counted as added', async () => {
+  const before = removeNoteLine(
+    {
+      ...emptyMemory(),
+      lines: [
+        { id: 'a', text: 'Work has felt heavy.', firstAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:00.000Z' },
+        { id: 'b', text: 'You seem unsure about the move.', firstAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:00.000Z' },
+      ],
+    },
+    'b'
+  );
+  const server = fakeServer({ row: rowHolding(before) });
+  const model = stubModel('- Work has felt heavy.\n+ You seem unsure about the move!');
+
+  await reviseNote({ ...server.deps, askModel: model.ask, newId, now: () => NOW }, CONVERSATION);
+
+  const stored = server.stored();
+  assert.deepEqual(stored.lines.map((l) => l.text), ['Work has felt heavy.']);
+  assert.deepEqual(stored.removed, ['You seem unsure about the move.']);
+  assert.deepEqual(stored.lookedOver, { at: NOW, outcome: 'nothing' });
+});
+
+test('erasing everything also clears the looked-over record and every date', () => {
+  const erased = eraseEverything(NOW);
+  assert.equal(erased.lookedOver, null);
+  assert.deepEqual(erased.lines, []);
+});
+
+test('removing a line leaves the looked-over record as it was', () => {
+  const content = { ...withLines('One.', 'Two.'), lookedOver: { at: NOW, outcome: 'added' } };
+  assert.deepEqual(removeNoteLine(content, 'line-1').lookedOver, content.lookedOver);
+});
+
+test('how long ago is only ever said loosely', () => {
+  const now = new Date('2026-12-24T12:00:00.000Z');
+  const ago = (days) => roughlyAgo(new Date(now.getTime() - days * 86_400_000).toISOString(), now);
+  assert.equal(ago(0.2), 'in the last day or two');
+  assert.equal(ago(4), 'a few days ago');
+  assert.equal(ago(8), 'about a week ago');
+  assert.equal(ago(24), 'a few weeks ago');
+  assert.equal(ago(40), 'about a month ago');
+  assert.equal(ago(100), 'a few months ago');
+  assert.equal(ago(400), 'about a year ago');
+  assert.equal(ago(900), 'more than a year ago');
+  assert.equal(ago(-3), 'in the last day or two'); // another device's clock running ahead
+  assert.equal(roughlyAgo('not a time', now), null);
+});
+
+const DATED_NOTE = [
+  { text: 'Work has felt heavy.', firstAt: '2026-11-28T12:00:00.000Z', lastAt: '2026-12-20T12:00:00.000Z' },
+  { text: "You've been curious about what forgiveness asks of you.", firstAt: '2026-12-20T12:00:00.000Z', lastAt: '2026-12-20T12:00:00.000Z' },
+  { text: 'A line from before dates were kept.' },
+];
+const VOICE_LINES = ["Stoic voices are the ones you've chosen most often."];
+const AT = { now: new Date('2026-12-24T12:00:00.000Z') };
+
+test('the replies are given the note with roughly how long ago, never a date', () => {
+  const section = buildMemoryPromptSection(DATED_NOTE, VOICE_LINES, { ...AT, use: 'reply' });
+  assert.match(section, /- Work has felt heavy\. \(first came up a few weeks ago; came up again a few days ago\)/);
+  assert.match(section, /- You've been curious about what forgiveness asks of you\. \(came up a few days ago\)/);
+  assert.match(section, /- A line from before dates were kept\.\n/);
+  assert.doesNotMatch(section, /2026|T12:00/);
+  assert.match(section, /never a date, a count, or more precision/);
+  assert.match(section, /lean a little toward a tradition they have chosen before, without keeping to it/);
+  assert.match(section, /Stoic voices are the ones you've chosen most often/);
+  // With no use given, it is the replies' version, as before build 16.
+  assert.equal(buildMemoryPromptSection(DATED_NOTE, VOICE_LINES, AT), section);
+});
+
+test('the opening question is given the note lines only, with its own limits', () => {
+  const section = buildMemoryPromptSection(DATED_NOTE, VOICE_LINES, { ...AT, use: 'opening' });
+  assert.match(section, /- Work has felt heavy\.\n/);
+  assert.doesNotMatch(section, /came up|weeks ago|Stoic|Voices they have chosen/);
+  for (const rule of [
+    /write exactly as you would with no note at all/,
+    /Only when today's entry clearly touches a line of the note/,
+    /so the person can wave it away/,
+    /at most once, inside your single question/,
+    /never adds a second question/,
+    /Never recite the note/,
+    /Never point at yourself or at remembering/,
+    /Never presume/,
+    /no authority and no special insight/,
+  ]) {
+    assert.match(section, rule);
+  }
+});
+
+test('the four-voices step is given the note as background and told to stay varied', () => {
+  const section = buildMemoryPromptSection(DATED_NOTE, VOICE_LINES, { ...AT, use: 'voices' });
+  assert.match(section, /- Work has felt heavy\.\n/);
+  // The traditions chosen before are not given to this step at all.
+  assert.doesNotMatch(section, /Stoic|Voices they have chosen|came up/);
+  assert.match(section, /at least 3-4 different traditions/);
+  assert.match(section, /no reason to tilt the set toward any tradition or thinker/);
+  assert.match(section, /Never mention the note/);
+});
+
+test('with no note lines, the opening and the voices step are given nothing, even when voices have been chosen', () => {
+  assert.equal(buildMemoryPromptSection([], VOICE_LINES, { use: 'opening' }), null);
+  assert.equal(buildMemoryPromptSection([], VOICE_LINES, { use: 'voices' }), null);
+  assert.notEqual(buildMemoryPromptSection([], VOICE_LINES, { use: 'reply' }), null);
+  for (const use of ['opening', 'voices', 'reply']) assert.equal(buildMemoryPromptSection([], [], { use }), null);
+});
+
+test('the note may keep what a person likes to explore, and nothing about how they use the app', () => {
+  assert.match(NOTE_REVISION_SYSTEM_PROMPT, /questions and subjects the person likes to explore/);
+  assert.match(NOTE_REVISION_SYSTEM_PROMPT, /every rule below applies to them too/);
+  assert.match(NOTE_REVISION_SYSTEM_PROMPT, /Nothing about how the person writes or uses the app/);
+  // The examples it is given must not break its own rules.
+  assert.doesNotMatch(NOTE_REVISION_SYSTEM_PROMPT.split('Rules:')[0], /you tend to|you are /i);
+});
+
+test('the page says when the note was last looked over, on the device clock', () => {
+  const time = (date) => `${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}`;
+  const day = (date) => `day ${date.getDate()}`;
+  const format = { time, day };
+  const now = new Date(2026, 11, 24, 18, 0);
+  const at = (d, h, m) => new Date(2026, 11, d, h, m).toISOString();
+
+  assert.equal(describeLookedOver(null, now, format), null);
+  assert.equal(
+    describeLookedOver({ at: at(24, 15, 40), outcome: 'nothing' }, now, format),
+    'Last looked over today at 15:40. Nothing new was added.'
+  );
+  assert.equal(
+    describeLookedOver({ at: at(24, 15, 40), outcome: 'added' }, now, format),
+    'Last looked over today at 15:40. Something new was added.'
+  );
+  assert.equal(
+    describeLookedOver({ at: at(24, 15, 40), outcome: 'changed' }, now, format),
+    'Last looked over today at 15:40. Nothing new was added.'
+  );
+  assert.equal(
+    describeLookedOver({ at: at(23, 23, 5), outcome: 'nothing' }, now, format),
+    'Last looked over yesterday at 23:05. Nothing new was added.'
+  );
+  assert.equal(
+    describeLookedOver({ at: at(20, 9, 0), outcome: 'nothing' }, now, format),
+    'Last looked over on day 20 at 9:00. Nothing new was added.'
+  );
+  // With the device's own formatting it still reads as a sentence.
+  assert.match(describeLookedOver({ at: at(24, 15, 40), outcome: 'nothing' }, now), /^Last looked over today at .*40.*\. Nothing new was added\.$/);
 });

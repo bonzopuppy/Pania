@@ -13,7 +13,14 @@ import {
   getEncryptionKeyState,
   subscribeToEncryptionKeyState,
 } from '@/services/encryption';
-import { catchUpNote, loadMemoryForConversation, reviseNoteAfterConversation } from '@/services/memory';
+import {
+  ConversationMemory,
+  NO_CONVERSATION_MEMORY,
+  catchUpNote,
+  loadMemoryForConversation,
+  reviseNoteAfterConversation,
+} from '@/services/memory';
+import { FALLBACK_VOICES_INTRO } from '@/services/prompts';
 import { router, useFocusEffect } from 'expo-router';
 import SignupModal from '@/components/SignupModal';
 
@@ -30,11 +37,12 @@ const FigmaColors = {
 };
 
 // One AI request, with everything needed to run it again exactly as it was.
+// `memory` is what Pania remembers, written for that step, when there is any
+// to use (else null).
 type AiCall =
-  | { kind: 'clarify'; userInput: string }
-  | { kind: 'voices'; userInput: string; clarification: string }
+  | { kind: 'clarify'; userInput: string; memory: string | null }
+  | { kind: 'voices'; userInput: string; clarification: string; memory: string | null }
   // The companion's own words, from the conversation so far as text.
-  // `memory` is what Pania remembers, when there is any to use (else null).
   | { kind: 'reply'; transcript: string; shownThinkers: string[]; memory: string | null };
 
 // The waiting line for the calls whose answer arrives all at once. The
@@ -140,11 +148,12 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     };
   }, []);
 
-  // What Pania remembers, ready to hand to the companion, or null when there
-  // is nothing to use (paused, nothing remembered, no key on this phone, or it
-  // could not be reached). Looked up whenever this screen comes to the front,
-  // so a change made on the "What Pania remembers" page applies straight away.
-  const memoryRef = useRef<string | null>(null);
+  // What Pania remembers, ready to hand to each AI step of the conversation.
+  // Every step is null when there is nothing to use (paused, nothing
+  // remembered, no key on this phone, or it could not be reached). Looked up
+  // whenever this screen comes to the front, so a change made on the "What
+  // Pania remembers" page applies straight away.
+  const memoryRef = useRef<ConversationMemory>(NO_CONVERSATION_MEMORY);
   useFocusEffect(
     useCallback(() => {
       let active = true;
@@ -152,7 +161,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
         const memory = await loadMemoryForConversation(await getChosenVoices());
         if (active) memoryRef.current = memory;
       })().catch(() => {
-        if (active) memoryRef.current = null;
+        if (active) memoryRef.current = NO_CONVERSATION_MEMORY;
       });
       return () => {
         active = false;
@@ -441,15 +450,23 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   const performAi = async (call: AiCall): Promise<() => void> => {
     switch (call.kind) {
       case 'clarify': {
-        const response = await aiService.getClarifyingQuestion(call.userInput);
+        const response = await aiService.getClarifyingQuestion(call.userInput, call.memory);
         return () => addClarifyingQuestion(response.acknowledgment, response.question);
       }
       case 'voices': {
-        const response = await aiService.getWisdomPassages(call.userInput, call.clarification);
+        const response = await aiService.getWisdomPassages(
+          call.userInput,
+          call.clarification,
+          undefined,
+          undefined,
+          call.memory
+        );
         return () => {
           setAvailableVoices(response.passages);
           addShownThinkers(response.passages.map(p => p.thinker)); // Track what we showed
-          addVoicesIntro('Here are some voices that might speak to your situation:');
+          // One sentence in the companion's own words, from the same request
+          // as the voices; the fixed line when it did not give one.
+          addVoicesIntro(response.intro ?? FALLBACK_VOICES_INTRO);
           showVoiceCards(response.passages);
         };
       }
@@ -480,7 +497,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
         replySettledRef.current = null;
         return () => {
           if (reply.text) addReflectionAcknowledgment(reply.text);
-          // Rarely, the companion brings one voice; it shows after its words.
+          // When a saying fits, the companion brings one voice; it shows after its words.
           if (reply.voice) addOfferedVoice(reply.voice);
         };
       }
@@ -522,9 +539,14 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   // Handle stage transitions - API calls
   useEffect(() => {
     if (state.stage === 'loading_clarify') {
-      runAi({ kind: 'clarify', userInput: state.userInput });
+      runAi({ kind: 'clarify', userInput: state.userInput, memory: memoryRef.current.opening });
     } else if (state.stage === 'loading_voices') {
-      runAi({ kind: 'voices', userInput: state.userInput, clarification: state.clarification });
+      runAi({
+        kind: 'voices',
+        userInput: state.userInput,
+        clarification: state.clarification,
+        memory: memoryRef.current.voices,
+      });
     } else if (state.stage === 'generating_acknowledgment') {
       // The companion replies in its own words, with the whole conversation in
       // front of it: the entry, the earlier answers, the voices shown, and
@@ -533,7 +555,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
         kind: 'reply',
         transcript: buildCompanionTranscript(state.messages, state.availableVoices),
         shownThinkers: state.shownThinkers,
-        memory: memoryRef.current,
+        memory: memoryRef.current.reply,
       });
     }
   }, [state.stage]);

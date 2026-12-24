@@ -29,6 +29,25 @@ export type TranscriptMessage =
   | { type: 'voice_cards'; voices: Passage[] }
   | { type: 'selected_voice' | 'offered_voice'; voice: Passage };
 
+// The same words as FALLBACK_VOICES_INTRO in services/prompts.ts (a test
+// checks they match); repeated here so this file stays free of imports.
+const FIXED_VOICES_INTRO = 'Here are some voices that might speak to your situation:';
+
+/** Longest lead-in sentence that is shown. Longer than asked for (25 words) to allow some slack. */
+const MAX_VOICES_INTRO_LENGTH = 220;
+
+/**
+ * The companion's sentence before the four voices, as the AI returned it, or
+ * null when it is missing, empty or far too long. The caller then shows the
+ * fixed line instead.
+ */
+export function voicesIntroFrom(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const text = raw.replace(/\s+/g, ' ').trim();
+  if (!text || text.length > MAX_VOICES_INTRO_LENGTH) return null;
+  return text;
+}
+
 const describeVoice = (voice: Passage) => `${voice.thinker} (${voice.tradition}): "${voice.text}"`;
 
 const describeCards = (voices: Passage[]) =>
@@ -90,8 +109,15 @@ export function buildCompanionTranscript(messages: TranscriptMessage[], cards: P
           }]`
         );
         break;
+      case 'voices_intro':
+        // The companion's own sentence before the voices (build 16). The fixed
+        // line it replaced says nothing, so that one is left out.
+        if (message.text && message.text.trim() !== FIXED_VOICES_INTRO) {
+          lines.push(`Companion: ${message.text.trim()}`);
+        }
+        break;
       default:
-        // greeting, voices_intro, loading: nothing the model needs
+        // greeting, loading: nothing the model needs
         break;
     }
   }
