@@ -28,7 +28,9 @@ The companion draws on past entries: recurring themes, what the person was carry
 - Decided by David on 2026-12-23: the person sees what is remembered on its own "What Pania remembers" page, reached from a row on the profile page, with a light mention in the conversation when memory is used. They can erase single lines or erase everything from that page. Turning remembering off pauses it and erases nothing.
 - Decided by David on 2026-12-23: the drafted screens for a phone that cannot read old entries are approved as the design to build from.
 - Decided by David on 2026-12-23: a phone that cannot read old entries shows a card on My Journals and above the conversation, not a full-screen stop. People can still talk, with a standing notice that the conversation will not be saved. "Start fresh" is a second step, and old entries are kept.
-- Still open: the wording and look of both, which David reviews from drafts in Figma.
+- Decided by David on 2026-12-23: the drafted "What Pania remembers" screens are approved as the design to build from (profile row, the page with remembering on, the page paused, and the mention in conversation).
+- The remembered note is rewritten as it grows so that it stays short, and is never a running list. This was Claude's recommendation; David has not ruled on it, and it is the first thing to revisit if the page feels wrong in use.
+- Still open: wording David has not seen on the locked-out screens (the "couldn't check" card and the confirmation before starting fresh).
 - Done when: the companion can refer accurately to something from a past entry without being asked, and the person can see and delete what it holds.
 
 ### Stage 3: It reaches out
