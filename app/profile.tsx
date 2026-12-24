@@ -76,12 +76,23 @@ export default function ProfileScreen() {
   // The card's height is remembered once per load, before the person can
   // change the time period and make it shorter.
   const heightRememberedRef = useRef(false);
+  // Nothing is drawn until the page knows who is signed in and, for a signed-in
+  // person, how much room the voices need. Drawing sooner showed the page one
+  // way and then another.
+  const [profileChecked, setProfileChecked] = useState(false);
   // "On" or "Paused" on the What Pania remembers row. Blank while it is being
   // looked up and when it cannot be known (no key on this phone, or offline).
   const [rememberingLabel, setRememberingLabel] = useState('');
 
   const insets = useSafeAreaInsets();
   const fonts = Fonts;
+
+  // The voices are being gathered and the card's size is not known yet (a first
+  // visit on this device): the mark turns alone and the rest of the page waits,
+  // so nothing has to move when the card arrives.
+  const gathering =
+    profileChecked && isLoggedIn && voicesLoading && placeholderHeight === null && getTotalVoicesCount(entries) === 0;
+  const restOfPage = profileChecked && !gathering;
 
   const loadProfile = async () => {
     const name = await getUserName();
@@ -103,8 +114,11 @@ export default function ProfileScreen() {
         setEntries(held);
         setVoicesLoading(false);
       } else {
+        // Also covers signing in on this page: the voices are gathered afresh.
+        setVoicesLoading(true);
         setPlaceholderHeight(await readVoicesCardHeight());
       }
+      setProfileChecked(true);
       try {
         const { entries: journalEntries, error } = await getJournalEntries();
         if (!error && journalEntries) {
@@ -118,6 +132,7 @@ export default function ProfileScreen() {
       }
     }
     setVoicesLoading(false);
+    setProfileChecked(true);
   };
 
   useFocusEffect(
@@ -294,11 +309,13 @@ export default function ProfileScreen() {
       {/* Content */}
       <ScrollView
         style={styles.content}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, gathering && styles.scrollContentGathering]}
         showsVerticalScrollIndicator={false}
       >
         {/* Voices Section */}
-        {getTotalVoicesCount(entries) > 0 ? (
+        {!profileChecked ? null : gathering ? (
+          <VoicesLoadingCard />
+        ) : getTotalVoicesCount(entries) > 0 ? (
           <View
             onLayout={(event) => {
               if (heightRememberedRef.current) return;
@@ -315,7 +332,7 @@ export default function ProfileScreen() {
         {/* What Pania remembers: one row that opens its own page.
             Figma: "App: decisions", "What Pania remembers: options (draft by
             Claude)", frame 1 "Profile page, one new row". */}
-        {isLoggedIn && (
+        {restOfPage && isLoggedIn && (
           <Pressable
             onPress={() => router.push('/remembers')}
             accessibilityRole="button"
@@ -336,6 +353,7 @@ export default function ProfileScreen() {
         )}
 
         {/* Personal Information Section */}
+        {restOfPage && (
         <LinearGradient
           colors={[ProfileColors.cardGradient.top, ProfileColors.cardGradient.bottom]}
           style={styles.card}
@@ -443,8 +461,10 @@ export default function ProfileScreen() {
             </Pressable>
           )}
         </LinearGradient>
+        )}
 
         {/* Legal Links */}
+        {restOfPage && (
         <View style={styles.legalLinks}>
           <Pressable
             onPress={() => Linking.openURL('https://pania.world/privacy-policy')}
@@ -476,6 +496,7 @@ export default function ProfileScreen() {
             </Text>
           </Pressable>
         </View>
+        )}
       </ScrollView>
     </LinearGradient>
   );
@@ -518,6 +539,9 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.md,
     paddingBottom: Spacing.xl,
     gap: Spacing.md,
+  },
+  scrollContentGathering: {
+    flexGrow: 1,
   },
   card: {
     padding: Spacing.lg,
