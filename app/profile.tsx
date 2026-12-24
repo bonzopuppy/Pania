@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -19,7 +19,16 @@ import { getUserName, getUserId } from '@/services/storage';
 import { signOut, deleteAccount } from '@/services/auth';
 import { getJournalEntries, JournalEntry } from '@/services/journal';
 import SignupModal from '@/components/SignupModal';
-import { VoicesSection } from '@/components/profile';
+import { VoicesSection, VoicesLoadingCard } from '@/components/profile';
+import { getTotalVoicesCount } from '@/utils/traditionAnalytics';
+import {
+  forgetVoicesCard,
+  knownVoicesCardHeight,
+  lastLoadedEntries,
+  readVoicesCardHeight,
+  rememberLoadedEntries,
+  rememberVoicesCardHeight,
+} from '@/services/voicesCard';
 import { loadMemory } from '@/services/memory';
 import RowOpenIcon from '@/assets/images/icons/row_open.svg';
 
@@ -60,6 +69,13 @@ export default function ProfileScreen() {
   const [showSignupModal, setShowSignupModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [entries, setEntries] = useState<JournalEntry[]>([]);
+  // While the voices are being gathered, a placeholder holds the card's place
+  // at the height the card last had, so nothing below it moves (PAN-67).
+  const [voicesLoading, setVoicesLoading] = useState(true);
+  const [placeholderHeight, setPlaceholderHeight] = useState<number | null>(knownVoicesCardHeight());
+  // The card's height is remembered once per load, before the person can
+  // change the time period and make it shorter.
+  const heightRememberedRef = useRef(false);
   // "On" or "Paused" on the What Pania remembers row. Blank while it is being
   // looked up and when it cannot be known (no key on this phone, or offline).
   const [rememberingLabel, setRememberingLabel] = useState('');
@@ -81,15 +97,27 @@ export default function ProfileScreen() {
 
     // Load journal entries for voices section
     if (userId) {
+      // What was loaded earlier in this visit to the app shows at once.
+      const held = lastLoadedEntries(userId);
+      if (held) {
+        setEntries(held);
+        setVoicesLoading(false);
+      } else {
+        setPlaceholderHeight(await readVoicesCardHeight());
+      }
       try {
         const { entries: journalEntries, error } = await getJournalEntries();
         if (!error && journalEntries) {
+          heightRememberedRef.current = false;
           setEntries(journalEntries);
+          rememberLoadedEntries(userId, journalEntries);
+          if (getTotalVoicesCount(journalEntries) === 0) rememberVoicesCardHeight(0);
         }
       } catch (e) {
         console.error('Failed to load journal entries:', e);
       }
     }
+    setVoicesLoading(false);
   };
 
   useFocusEffect(
@@ -118,6 +146,7 @@ export default function ProfileScreen() {
           style: 'destructive',
           onPress: async () => {
             await signOut();
+            forgetVoicesCard();
             router.replace('/welcome');
           },
         },
@@ -135,6 +164,7 @@ export default function ProfileScreen() {
     if (error) {
       Alert.alert('Error', 'Failed to delete account. Please try again.');
     } else {
+      forgetVoicesCard();
       router.replace('/welcome');
     }
   };
@@ -268,9 +298,19 @@ export default function ProfileScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Voices Section */}
-        {entries.length > 0 && (
-          <VoicesSection entries={entries} />
-        )}
+        {getTotalVoicesCount(entries) > 0 ? (
+          <View
+            onLayout={(event) => {
+              if (heightRememberedRef.current) return;
+              heightRememberedRef.current = true;
+              rememberVoicesCardHeight(event.nativeEvent.layout.height);
+            }}
+          >
+            <VoicesSection entries={entries} />
+          </View>
+        ) : isLoggedIn && voicesLoading && placeholderHeight ? (
+          <VoicesLoadingCard height={placeholderHeight} />
+        ) : null}
 
         {/* What Pania remembers: one row that opens its own page.
             Figma: "App: decisions", "What Pania remembers: options (draft by
