@@ -109,7 +109,7 @@ export default function RemembersScreen() {
     // written here. Same words as an entry that cannot be opened (PAN-64).
     content = (
       <Card>
-        <Text style={[styles.line, { fontFamily: Fonts.sansMedium }]}>{"Can't be shown on this phone"}</Text>
+        <Text style={[styles.line, { fontFamily: Fonts.sansMedium }]}>{"Can't be shown on this device"}</Text>
       </Card>
     );
   } else if (memory) {

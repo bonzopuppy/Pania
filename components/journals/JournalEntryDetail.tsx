@@ -98,7 +98,7 @@ export default function JournalEntryDetail({ entry }: JournalEntryDetailProps) {
           <Text style={[styles.sectionLabel, { color: colors.textMuted, fontFamily: fonts?.sansSemiBold }]}>
             YOUR PROMPT
           </Text>
-          <Text style={[styles.promptText, quiet]}>{"Can't be shown on this phone"}</Text>
+          <Text style={[styles.promptText, quiet]}>{"Can't be shown on this device"}</Text>
         </View>
 
         {entry.passage_text && entry.thinker ? (
@@ -117,7 +117,7 @@ export default function JournalEntryDetail({ entry }: JournalEntryDetailProps) {
           />
         ) : (
           <View style={styles.section}>
-            <Text style={[styles.promptText, quiet]}>{"This conversation can't be shown on this phone."}</Text>
+            <Text style={[styles.promptText, quiet]}>{"This conversation can't be shown on this device."}</Text>
           </View>
         )}
       </ScrollView>

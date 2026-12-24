@@ -31,6 +31,7 @@ The companion draws on past entries: recurring themes, what the person was carry
 - Decided by David on 2026-12-23: the drafted "What Pania remembers" screens are approved as the design to build from (profile row, the page with remembering on, the page paused, and the mention in conversation).
 - Decided by David on 2026-12-24, after trying it: no mention in the conversation when memory is used. The small line under a reply ("Drawing on what Pania remembers") is removed; the page is reached from the profile row only. This replaces the "light mention" above.
 - The remembered note is rewritten as it grows so that it stays short, and is never a running list. This was Claude's recommendation; David has not ruled on it, and it is the first thing to revisit if the page feels wrong in use.
+- Decided by David on 2026-12-24: the app's wording says "device", not "phone", everywhere a person reads it. The app also runs on iPads, where "phone" would be wrong, and one word that is never wrong beat naming each kind of device.
 - Still open: wording David has not seen on the locked-out screens (the "couldn't check" card and the confirmation before starting fresh).
 - Decided by David on 2026-12-24: the note the real AI wrote about him "read well". The memory itself is done.
 - Decided by David on 2026-12-24: the rest of the stage goes out in four builds, each grouped around one thing to judge on a phone, not one build per change.

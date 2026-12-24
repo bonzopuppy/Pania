@@ -159,8 +159,8 @@ export default function JournalsScreen() {
   const handleStartFresh = () => {
     if (isCheckingKey || isStartingFresh) return;
     Alert.alert(
-      'Start fresh on this phone?',
-      "New entries will be saved from now on. Your earlier entries stay where they are, and still can't be shown on this phone unless their key turns up.",
+      'Start fresh on this device?',
+      "New entries will be saved from now on. Your earlier entries stay where they are, and still can't be shown on this device unless their key turns up.",
       [
         { text: 'Not now', style: 'cancel' },
         { text: 'Start fresh', onPress: startFresh },

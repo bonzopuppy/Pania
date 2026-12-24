@@ -25,7 +25,7 @@ export default function NotSavedNotice({ onWhatCanIDo }: NotSavedNoticeProps) {
       />
       <Text style={[styles.text, { fontFamily: Fonts.sansSemiBold }]}>{"This conversation won't be saved"}</Text>
       <Text style={[styles.text, { fontFamily: Fonts.sansMedium }]}>
-        {"This phone doesn't have the key to your journal yet. You can still talk, and nothing here will be kept."}
+        {"This device doesn't have the key to your journal yet. You can still talk, and nothing here will be kept."}
       </Text>
       <Pressable onPress={onWhatCanIDo} hitSlop={10} accessibilityRole="button">
         {({ pressed }) => (
