@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { setUserId, clearUserId, getUserName, getUserId, setUserName, setOnboarded, clearOnboarding } from './storage';
 import { clearEncryptionKeyCache, deleteEncryptionKey } from './encryption';
+import { deleteMemoryRow } from './memory';
 import * as WebBrowser from 'expo-web-browser';
 import { makeRedirectUri } from 'expo-auth-session';
 import * as Linking from 'expo-linking';
@@ -407,6 +408,9 @@ export async function deleteAccount(): Promise<{ error: Error | null }> {
     if (journalError) {
       console.error('Failed to delete journal entries:', journalError);
     }
+
+    // Delete what Pania remembers (ciphertext only; see services/memory.ts)
+    await deleteMemoryRow(userId);
 
     // Delete user's profile
     const { error: profileError } = await supabase

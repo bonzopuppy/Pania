@@ -182,9 +182,10 @@ export async function updateJournalEntry(
 }
 
 /**
- * Get all journal entries for the current user
+ * Get the current user's journal entries, newest first: all of them, or only
+ * the newest `limit`.
  */
-export async function getJournalEntries(): Promise<{
+export async function getJournalEntries(options?: { limit?: number }): Promise<{
   entries: JournalEntry[];
   error: Error | null;
   /** Anything other than 'ready' means the entries' own words could not be read on this device. */
@@ -197,11 +198,13 @@ export async function getJournalEntries(): Promise<{
       return { entries: [], error: new Error('User not authenticated') };
     }
 
-    const { data, error } = await supabase
+    let query = supabase
       .from('journal_entries')
       .select('*')
       .eq('user_id', user.id)
       .order('created_at', { ascending: false });
+    if (options?.limit) query = query.limit(options.limit);
+    const { data, error } = await query;
 
     if (error) {
       return { entries: [], error };
@@ -247,6 +250,30 @@ export async function getJournalEntry(id: string): Promise<{
     return { entry: decrypted, error: null, keyState };
   } catch (error) {
     return { entry: null, error: error as Error };
+  }
+}
+
+/**
+ * The voice the person chose in each of their saved entries, for working out
+ * which traditions and voices have landed (services/memoryRules.ts). Only the
+ * three readable columns are fetched: nothing here needs the journal key.
+ * Returns an empty list when signed out or when the entries cannot be reached.
+ */
+export async function getChosenVoices(): Promise<
+  { tradition: string | null; thinker: string | null; created_at: string }[]
+> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.user) return [];
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .select('tradition, thinker, created_at')
+      .eq('user_id', session.user.id)
+      .not('tradition', 'is', null);
+    if (error) return [];
+    return data ?? [];
+  } catch {
+    return [];
   }
 }
 

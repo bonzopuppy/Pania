@@ -1,0 +1,561 @@
+/**
+ * What Pania remembers: the rules.
+ *
+ * This file is pure logic. It imports nothing from React Native, Expo or
+ * Supabase, so it can be tested with plain Node (see services/__tests__).
+ * The real database, the cipher and the model are passed in by
+ * services/memory.ts.
+ *
+ * What is remembered (decided 2026-12-23):
+ *  - a short note, in plain tentative sentences, of what the person is
+ *    carrying. It is rewritten as it grows and never becomes a running list.
+ *  - which traditions and voices have landed. These are not stored: they are
+ *    worked out from the voices the person chose in their saved entries.
+ *
+ * The rules it enforces:
+ *  1. Everything personal is encrypted on the device before it is stored.
+ *     The server holds ciphertext plus an on/paused flag and timestamps.
+ *  2. A phone without the journal key neither reads, uses nor writes memory.
+ *  3. Memory that this phone cannot open is never written over.
+ *  4. Paused means paused: nothing new is added and nothing is used, and
+ *     nothing is erased.
+ *  5. A line the person removed does not come back. The removed lines are
+ *     kept (encrypted, with the rest) so the model can be told not to restore
+ *     them, and anything it restores anyway is dropped before saving.
+ *  6. If the memory table is missing or cannot be reached, the app behaves as
+ *     if nothing were remembered. No error reaches the person.
+ */
+
+// ---------------------------------------------------------------------------
+// What is stored (as one encrypted JSON document per person)
+// ---------------------------------------------------------------------------
+
+export type MemoryLine = { id: string; text: string };
+
+export type MemoryContent = {
+  v: 1;
+  /** The note: what the person seems to be carrying. At most MAX_NOTE_LINES. */
+  lines: MemoryLine[];
+  /** Note lines the person removed, newest last. Never shown; never restored. */
+  removed: string[];
+  /**
+   * Per tradition: voices chosen at or before this moment no longer count
+   * toward "voices that have landed" (the person removed that line).
+   */
+  voicesCleared: Record<string, string>;
+  /** As above, for every tradition at once ("Erase everything"). */
+  voicesClearedAll: string | null;
+  /** The newest saved conversation the note has taken in (its savedAt). */
+  revisedThrough: string | null;
+  /** When "Erase everything" was last used. A revision begun before it is discarded. */
+  erasedAt: string | null;
+};
+
+export const MAX_NOTE_LINES = 6;
+export const MAX_LINE_LENGTH = 160;
+const MAX_REMOVED_KEPT = 40;
+
+export function emptyMemory(): MemoryContent {
+  return { v: 1, lines: [], removed: [], voicesCleared: {}, voicesClearedAll: null, revisedThrough: null, erasedAt: null };
+}
+
+const isString = (value: unknown): value is string => typeof value === 'string';
+
+/** Reads the decrypted document. Anything missing or malformed becomes empty, never an error. */
+export function parseMemoryContent(json: string): MemoryContent {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return emptyMemory();
+  }
+  if (!raw || typeof raw !== 'object') return emptyMemory();
+  const data = raw as Record<string, unknown>;
+
+  const lines: MemoryLine[] = [];
+  if (Array.isArray(data.lines)) {
+    for (const item of data.lines) {
+      const id = (item as MemoryLine | null)?.id;
+      const text = (item as MemoryLine | null)?.text;
+      if (isString(id) && isString(text) && text.trim()) lines.push({ id, text: text.trim() });
+    }
+  }
+
+  const voicesCleared: Record<string, string> = {};
+  if (data.voicesCleared && typeof data.voicesCleared === 'object') {
+    for (const [tradition, at] of Object.entries(data.voicesCleared as Record<string, unknown>)) {
+      if (isString(at)) voicesCleared[tradition] = at;
+    }
+  }
+
+  return {
+    v: 1,
+    lines: lines.slice(0, MAX_NOTE_LINES),
+    removed: Array.isArray(data.removed) ? data.removed.filter(isString).slice(-MAX_REMOVED_KEPT) : [],
+    voicesCleared,
+    voicesClearedAll: isString(data.voicesClearedAll) ? data.voicesClearedAll : null,
+    revisedThrough: isString(data.revisedThrough) ? data.revisedThrough : null,
+    erasedAt: isString(data.erasedAt) ? data.erasedAt : null,
+  };
+}
+
+/** Two lines are "the same line" when they match after ignoring case, spacing and punctuation. */
+export function normaliseLine(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[^a-z0-9' ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// ---------------------------------------------------------------------------
+// What the person can do on the page
+// ---------------------------------------------------------------------------
+
+/** Removes one line of the note and records it so it is not restored. */
+export function removeNoteLine(content: MemoryContent, lineId: string): MemoryContent {
+  const line = content.lines.find((candidate) => candidate.id === lineId);
+  if (!line) return content;
+  return {
+    ...content,
+    lines: content.lines.filter((candidate) => candidate.id !== lineId),
+    removed: [...content.removed, line.text].slice(-MAX_REMOVED_KEPT),
+  };
+}
+
+/**
+ * Removes a "voices that have landed" line. Nothing about voices is stored, so
+ * removing the line means: stop counting the choices made up to now for the
+ * traditions it mentions. Later choices count afresh.
+ */
+export function removeVoiceLine(content: MemoryContent, traditions: string[], nowIso: string): MemoryContent {
+  const voicesCleared = { ...content.voicesCleared };
+  for (const tradition of traditions) voicesCleared[tradition] = nowIso;
+  return { ...content, voicesCleared };
+}
+
+/**
+ * "Erase everything": the note, the record of removed lines, and every voice
+ * choice made up to now. Only the time of the erase is left, which says
+ * nothing about the person. The on/paused setting is not touched.
+ */
+export function eraseEverything(nowIso: string): MemoryContent {
+  // revisedThrough moves to now so that conversations saved before the erase
+  // are not read again afterwards and put back.
+  return { ...emptyMemory(), voicesClearedAll: nowIso, erasedAt: nowIso, revisedThrough: nowIso };
+}
+
+/** True when there is anything at all for "Erase everything" to erase. */
+export function hasAnythingStored(content: MemoryContent, voiceLines: VoiceLine[]): boolean {
+  return content.lines.length > 0 || content.removed.length > 0 || voiceLines.length > 0;
+}
+
+// ---------------------------------------------------------------------------
+// Traditions and voices that have landed
+// ---------------------------------------------------------------------------
+
+/** The parts of a saved entry this needs. These fields are stored readable. */
+export type ChosenVoice = { tradition: string | null; thinker: string | null; created_at: string };
+
+export type VoiceLine = {
+  id: string;
+  text: string;
+  /** The traditions the line speaks about; removing the line clears these. */
+  traditions: string[];
+};
+
+const TRADITION_VOICES: Record<string, string> = {
+  stoicism: 'Stoic',
+  christianity: 'Christian',
+  buddhism: 'Buddhist',
+  sufism: 'Sufi',
+  taoism: 'Taoist',
+  judaism: 'Jewish',
+};
+
+/** How many times a voice must be chosen before it is worth a line. */
+const LANDED_MINIMUM = 2;
+
+/**
+ * "Landed" means one thing only: the person chose that voice. An entry counts
+ * once, for the voice it ends up with (its `tradition` and `thinker`, which
+ * are set when the person picks a card and saved with the entry). Voices that
+ * were shown and passed over, and voices the companion brought unasked, do
+ * not count. A tradition is mentioned only once it has been chosen at least
+ * twice, and at most two lines are made.
+ */
+export function deriveVoiceLines(entries: ChosenVoice[], content: MemoryContent): VoiceLine[] {
+  const counts = new Map<string, { total: number; thinkers: Map<string, number> }>();
+
+  for (const entry of entries) {
+    const tradition = entry.tradition?.trim().toLowerCase();
+    if (!tradition || !(tradition in TRADITION_VOICES)) continue;
+    const clearedAt = [content.voicesClearedAll, content.voicesCleared[tradition]]
+      .filter(isString)
+      .sort()
+      .pop();
+    if (clearedAt && !(Date.parse(entry.created_at) > Date.parse(clearedAt))) continue;
+
+    const tally = counts.get(tradition) ?? { total: 0, thinkers: new Map<string, number>() };
+    tally.total += 1;
+    const thinker = entry.thinker?.trim();
+    if (thinker) tally.thinkers.set(thinker, (tally.thinkers.get(thinker) ?? 0) + 1);
+    counts.set(tradition, tally);
+  }
+
+  const ranked = [...counts.entries()]
+    .filter(([, tally]) => tally.total >= LANDED_MINIMUM)
+    .sort((a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0]));
+  if (ranked.length === 0) return [];
+
+  const [first, second] = ranked;
+  const name = (tradition: string) => TRADITION_VOICES[tradition];
+
+  if (second && second[1].total === first[1].total) {
+    return [
+      {
+        id: `voices:${first[0]}+${second[0]}`,
+        text: `You've chosen ${name(first[0])} and ${name(second[0])} voices more than once.`,
+        traditions: [first[0], second[0]],
+      },
+    ];
+  }
+
+  const favourite = [...first[1].thinkers.entries()]
+    .filter(([, count]) => count >= LANDED_MINIMUM)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+  const lines: VoiceLine[] = [
+    {
+      id: `voices:${first[0]}`,
+      text: `${name(first[0])} voices are the ones you've chosen most often${favourite ? `, ${favourite[0]} especially` : ''}.`,
+      traditions: [first[0]],
+    },
+  ];
+  if (second) {
+    lines.push({
+      id: `voices:${second[0]}`,
+      text: `You've also chosen ${name(second[0])} voices more than once.`,
+      traditions: [second[0]],
+    });
+  }
+  return lines;
+}
+
+// ---------------------------------------------------------------------------
+// Giving memory to the companion
+// ---------------------------------------------------------------------------
+
+/**
+ * The part of the companion's instructions that carries what is remembered.
+ * Returns null when there is nothing to give, so the caller can tell whether
+ * memory was actually used.
+ */
+export function buildMemoryPromptSection(noteLines: string[], voiceLines: string[]): string | null {
+  const note = noteLines.map((line) => line.trim()).filter(Boolean);
+  const voices = voiceLines.map((line) => line.trim()).filter(Boolean);
+  if (note.length === 0 && voices.length === 0) return null;
+
+  const parts = [
+    'What you remember from earlier conversations:',
+    'The lines below are a short note kept from this person\'s earlier conversations with you. The person can read this note in the app, remove any line of it, and pause it. It is written in the second person because they read it; "you" in it means them.',
+  ];
+  if (note.length > 0) {
+    parts.push(`What they have seemed to be carrying:\n${note.map((line) => `- ${line}`).join('\n')}`);
+  }
+  if (voices.length > 0) {
+    parts.push(`Voices they have chosen before:\n${voices.map((line) => `- ${line}`).join('\n')}`);
+  }
+  parts.push(
+    `How to hold it:
+- Hold it lightly. It is a few guesses from before, it may be wrong or out of date, and it is far less than the person's life. What they write today always comes first, and if today differs from the note, today is right.
+- Let it shape how you listen, and which voice you reach for if you bring one: you can recognise something that has come up before, and lean toward a tradition they have chosen before without keeping to it.
+- Never recite the note or list what you remember. Don't open with it, and don't bring up something from it that today's conversation has not touched.
+- Never presume. Don't speak as though you know this person, their history or what they "always" do. If something from the note seems to bear on what they just said, you may wonder about it once, in a few plain words, as a question they can wave away.
+- It gives you no authority and no special insight. You are still only a companion who has listened before.
+- If they ask what you remember, tell them plainly and briefly, and say they can see and change it on the "What Pania remembers" page.`
+  );
+  return parts.join('\n\n');
+}
+
+// ---------------------------------------------------------------------------
+// Revising the note after a conversation
+// ---------------------------------------------------------------------------
+
+/** The one word the model writes when the note should be empty. */
+export const EMPTY_NOTE_MARKER = 'NOTHING';
+
+export const NOTE_REVISION_SYSTEM_PROMPT = `You keep a very short note for Pania, a companion inside a journaling app. The note helps the companion pick up where the person left off. The person can read every line of it in the app and remove any line, so write nothing you would not be comfortable having them read.
+
+You will be given the note as it stands, lines the person has removed from it, and one conversation the person has just had. Write the note as it should now stand.
+
+What the note is:
+- A few plain sentences about what the person seems to be carrying: the concerns, questions or situations they keep returning to. It is not a summary of the conversation and not a record of everything they have said.
+- At most ${MAX_NOTE_LINES} lines; fewer is better. Each line is one short sentence, under about 20 words, written to the person as "you".
+- Worded tentatively, as an impression that could be wrong: "You seem to be...", "You've wondered whether...", "Work has felt...". Never as a fact about who they are.
+
+Rules:
+- Only what the person themselves said. Nothing inferred, nothing read between the lines, nothing taken from the companion's words or from the passages it showed.
+- Never a diagnosis, a label, a verdict or a judgement, and never a claim to understand them: no "you are anxious", "you have trouble with", "you tend to", "your real issue is".
+- No health details: no illnesses, conditions, symptoms, medication, treatment or therapy, theirs or anyone else's. A worry can be kept without the medical detail ("You've been worried about your father").
+- Nothing about self-harm, suicide, abuse, violence or any crisis. If the conversation was about that, leave it out of the note entirely.
+- No names of people, no employers, places, dates, ages or anything that would identify the person or someone else. Say "your sister", not her name.
+- Nothing about which passages, thinkers or traditions were shown or chosen. That is kept elsewhere.
+- Never restore a removed line, in the same words or in other words. If the person removed it, that subject stays out, even if it came up again.
+- Keep the note short by rewriting it, not by adding to it: merge lines that say nearly the same thing, and drop lines that no longer seem current or that this conversation shows have passed. If the note is full, something old gives way.
+- A line that still seems right can stay exactly as it is.
+- If a line would break any rule above, leave it out. If nothing is worth keeping, the note is empty.
+
+How to answer:
+Write only the note. One line of the note per line of your answer, each starting with "- ". No heading, no numbering, no explanation, nothing before or after. If the note should be empty, write only the word ${EMPTY_NOTE_MARKER}.`;
+
+/** The message that goes with NOTE_REVISION_SYSTEM_PROMPT. */
+export function buildNoteRevisionMessage(noteLines: string[], removedLines: string[], transcript: string): string {
+  const list = (lines: string[]) => (lines.length ? lines.map((line) => `- ${line}`).join('\n') : '(none)');
+  return `The note as it stands:
+${list(noteLines)}
+
+Lines the person removed (never restore these, in any wording):
+${list(removedLines)}
+
+The conversation the person has just had:
+
+${transcript}
+
+Write the note as it should now stand.`;
+}
+
+/**
+ * Reads the model's answer into note lines.
+ * Throws when the answer is not in the agreed form, so a muddled answer
+ * leaves the note as it was instead of wiping or corrupting it.
+ */
+export function parseRevisedNote(reply: string): string[] {
+  const rows = reply
+    .split('\n')
+    .map((row) => row.trim())
+    .filter(Boolean);
+  if (rows.length === 0) throw new Error('Note revision was empty');
+  if (rows.length === 1 && rows[0].replace(/[.\s]/g, '').toUpperCase() === EMPTY_NOTE_MARKER) return [];
+
+  const lines: string[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const match = row.match(/^[-\u2022*]\s+(.*)$/);
+    if (!match) throw new Error('Note revision was not in the expected form');
+    const text = match[1].replace(/\s+/g, ' ').trim();
+    const key = normaliseLine(text);
+    if (!key || seen.has(key)) continue;
+    if (text.length > MAX_LINE_LENGTH) continue; // not a short line: leave it out
+    seen.add(key);
+    lines.push(text);
+  }
+  return lines.slice(0, MAX_NOTE_LINES);
+}
+
+/**
+ * Puts a revised note into the stored document.
+ *
+ * `current` is the document as it is now, read afresh just before saving;
+ * `startedFrom` is what the revision was based on. The person may have used
+ * the page in between, so:
+ *  - if they erased everything meanwhile, the revision is thrown away;
+ *  - any line they have removed (before or meanwhile) is dropped.
+ * A line whose words are unchanged keeps its id.
+ */
+export function applyRevision(
+  current: MemoryContent,
+  startedFrom: MemoryContent,
+  revisedLines: string[],
+  savedAt: string | null,
+  newId: () => string
+): MemoryContent {
+  if (current.erasedAt !== startedFrom.erasedAt) return current;
+
+  const removed = new Set(current.removed.map(normaliseLine));
+  const existing = new Map(current.lines.map((line) => [normaliseLine(line.text), line]));
+  const lines: MemoryLine[] = [];
+  const seen = new Set<string>();
+  for (const text of revisedLines) {
+    const key = normaliseLine(text);
+    if (!key || removed.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    lines.push(existing.get(key) ?? { id: newId(), text });
+  }
+
+  const revisedThrough =
+    savedAt && (!current.revisedThrough || savedAt > current.revisedThrough) ? savedAt : current.revisedThrough;
+  return { ...current, lines: lines.slice(0, MAX_NOTE_LINES), revisedThrough };
+}
+
+// ---------------------------------------------------------------------------
+// Reading and writing (with the real pieces passed in)
+// ---------------------------------------------------------------------------
+
+export type MemoryRow = { ciphertext: string | null; paused: boolean };
+
+export type MemoryStoreDeps = {
+  /** 'ready' when this device holds the journal key; anything else locks memory. */
+  keyState: () => Promise<'ready' | 'key-missing' | 'unverified' | 'signed-out'>;
+  /** The person's row, or null when they have none yet. Must throw when it cannot find out. */
+  fetchRow: () => Promise<MemoryRow | null>;
+  /** Creates or updates the person's row with the fields given. Must throw on failure. */
+  saveRow: (fields: { ciphertext?: string; paused?: boolean }) => Promise<void>;
+  encrypt: (plaintext: string) => Promise<string>;
+  /** Must throw when the value does not open with a key on this device. */
+  decrypt: (ciphertext: string) => Promise<string>;
+};
+
+/**
+ * Where memory stands on this device:
+ * - `ready`: it can be read and changed. `paused` is the person's switch.
+ * - `locked`: this phone has no key that opens it. Not read, used or written.
+ * - `unavailable`: nobody is signed in, or the server could not be asked (which
+ *   includes the table not existing yet). Treated as nothing remembered.
+ */
+export type MemoryState =
+  | { status: 'ready'; paused: boolean; content: MemoryContent }
+  | { status: 'locked' }
+  | { status: 'unavailable' };
+
+export async function readMemory(deps: MemoryStoreDeps): Promise<MemoryState> {
+  let keyState: Awaited<ReturnType<MemoryStoreDeps['keyState']>>;
+  try {
+    keyState = await deps.keyState();
+  } catch {
+    return { status: 'locked' };
+  }
+  if (keyState === 'signed-out') return { status: 'unavailable' };
+  if (keyState !== 'ready') return { status: 'locked' };
+
+  let row: MemoryRow | null;
+  try {
+    row = await deps.fetchRow();
+  } catch {
+    return { status: 'unavailable' };
+  }
+  // Remembering is on unless the person has paused it.
+  if (!row) return { status: 'ready', paused: false, content: emptyMemory() };
+  if (!row.ciphertext) return { status: 'ready', paused: row.paused, content: emptyMemory() };
+
+  try {
+    return { status: 'ready', paused: row.paused, content: parseMemoryContent(await deps.decrypt(row.ciphertext)) };
+  } catch {
+    // Written under a key this phone does not hold. Leave it exactly as it is.
+    return { status: 'locked' };
+  }
+}
+
+/**
+ * Changes what is remembered. Reads afresh first, so it never builds on a
+ * stale copy, and writes nothing unless memory is `ready`. `change` may
+ * return null to leave everything as it is.
+ * Returns the state afterwards; on a failed save, the state before it.
+ */
+export async function changeMemory(
+  deps: MemoryStoreDeps,
+  change: (content: MemoryContent, paused: boolean) => MemoryContent | null
+): Promise<{ state: MemoryState; saved: boolean }> {
+  const before = await readMemory(deps);
+  if (before.status !== 'ready') return { state: before, saved: false };
+
+  const next = change(before.content, before.paused);
+  if (!next || next === before.content) return { state: before, saved: false };
+
+  try {
+    await deps.saveRow({ ciphertext: await deps.encrypt(JSON.stringify(next)) });
+  } catch {
+    return { state: before, saved: false };
+  }
+  return { state: { ...before, content: next }, saved: true };
+}
+
+/** Pauses or resumes remembering. Erases nothing either way. */
+export async function setMemoryPaused(
+  deps: MemoryStoreDeps,
+  paused: boolean
+): Promise<{ state: MemoryState; saved: boolean }> {
+  const before = await readMemory(deps);
+  if (before.status !== 'ready') return { state: before, saved: false };
+  if (before.paused === paused) return { state: before, saved: true };
+  try {
+    await deps.saveRow({ paused });
+  } catch {
+    return { state: before, saved: false };
+  }
+  return { state: { ...before, paused }, saved: true };
+}
+
+/**
+ * Catching up: a conversation whose revision never finished (the app was
+ * closed first) is taken in the next time the app is opened. Given the saved
+ * conversations looked at, returns the newest one the note has not yet taken
+ * in, or null when it is up to date.
+ */
+export function pickConversationToCatchUp<T extends { savedAt?: unknown }>(
+  conversations: T[],
+  revisedThrough: string | null
+): (T & { savedAt: string }) | null {
+  let newest: (T & { savedAt: string }) | null = null;
+  for (const conversation of conversations) {
+    if (!isString(conversation.savedAt) || Number.isNaN(Date.parse(conversation.savedAt))) continue;
+    if (!newest || conversation.savedAt > newest.savedAt) newest = conversation as T & { savedAt: string };
+  }
+  if (!newest) return null;
+  if (revisedThrough && newest.savedAt <= revisedThrough) return null;
+  return newest;
+}
+
+export type NoteRevisionOutcome = 'revised' | 'skipped' | 'failed';
+
+/**
+ * Revises the note after a conversation. Does nothing unless memory is ready
+ * and remembering is on, both before the model is asked and again before
+ * anything is saved. Never throws: any failure leaves the note as it was.
+ */
+export async function reviseNote(
+  deps: MemoryStoreDeps & {
+    /** Sends the request to the model and returns its answer as text. */
+    askModel: (system: string, message: string) => Promise<string>;
+    newId: () => string;
+    /**
+     * Runs the final read-and-save in turn with the person's own changes on
+     * the page, so the two cannot build on the same copy. Optional.
+     */
+    inTurn?: <T>(run: () => Promise<T>) => Promise<T>;
+  },
+  conversation: { transcript: string; savedAt: string | null }
+): Promise<NoteRevisionOutcome> {
+  try {
+    if (!conversation.transcript.trim()) return 'skipped';
+    const started = await readMemory(deps);
+    if (started.status !== 'ready' || started.paused) return 'skipped';
+
+    const answer = await deps.askModel(
+      NOTE_REVISION_SYSTEM_PROMPT,
+      buildNoteRevisionMessage(
+        started.content.lines.map((line) => line.text),
+        started.content.removed,
+        conversation.transcript
+      )
+    );
+    const revised = parseRevisedNote(answer);
+
+    // Paused or erased while the model was answering: the revision is dropped.
+    let dropped = false;
+    const save = () =>
+      changeMemory(deps, (current, paused) => {
+        const next = paused ? null : applyRevision(current, started.content, revised, conversation.savedAt, deps.newId);
+        if (!next || next === current) {
+          dropped = true;
+          return null;
+        }
+        return next;
+      });
+    const { saved } = await (deps.inTurn ? deps.inTurn(save) : save());
+    if (dropped) return 'skipped';
+    return saved ? 'revised' : 'failed';
+  } catch {
+    return 'failed';
+  }
+}

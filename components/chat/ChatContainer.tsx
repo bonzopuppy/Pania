@@ -1,11 +1,11 @@
 import React, { useEffect, useCallback, useState, useRef } from 'react';
-import { View, StyleSheet, Keyboard, Alert } from 'react-native';
+import { View, StyleSheet, Keyboard, Alert, AppState } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useChat, ChatStage } from '@/contexts/ChatContext';
 import { aiService, AITimeoutError, Passage } from '@/services/ai';
 import { getUserName, getUserId } from '@/services/storage';
-import { saveJournalEntry, updateJournalEntry, getJournalEntry, CreateJournalEntryParams, ConversationData } from '@/services/journal';
+import { saveJournalEntry, updateJournalEntry, getJournalEntry, getChosenVoices, getJournalEntries, CreateJournalEntryParams, ConversationData } from '@/services/journal';
 import { buildCompanionTranscript } from '@/services/companion';
 import { supabase } from '@/services/supabase';
 import {
@@ -13,7 +13,8 @@ import {
   getEncryptionKeyState,
   subscribeToEncryptionKeyState,
 } from '@/services/encryption';
-import { router } from 'expo-router';
+import { catchUpNote, loadMemoryForConversation, reviseNoteAfterConversation } from '@/services/memory';
+import { router, useFocusEffect } from 'expo-router';
 import SignupModal from '@/components/SignupModal';
 
 import ChatMessageList from './ChatMessageList';
@@ -33,7 +34,8 @@ type AiCall =
   | { kind: 'clarify'; userInput: string }
   | { kind: 'voices'; userInput: string; clarification: string }
   // The companion's own words, from the conversation so far as text.
-  | { kind: 'reply'; transcript: string; shownThinkers: string[] };
+  // `memory` is what Pania remembers, when there is any to use (else null).
+  | { kind: 'reply'; transcript: string; shownThinkers: string[]; memory: string | null };
 
 // The waiting line for the calls whose answer arrives all at once. The
 // companion's reply has none: it shows the Pania mark, then its words as they arrive.
@@ -137,6 +139,71 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
       stop();
     };
   }, []);
+
+  // What Pania remembers, ready to hand to the companion, or null when there
+  // is nothing to use (paused, nothing remembered, no key on this phone, or it
+  // could not be reached). Looked up whenever this screen comes to the front,
+  // so a change made on the "What Pania remembers" page applies straight away.
+  const memoryRef = useRef<string | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      (async () => {
+        const memory = await loadMemoryForConversation(await getChosenVoices());
+        if (active) memoryRef.current = memory;
+      })().catch(() => {
+        if (active) memoryRef.current = null;
+      });
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
+
+  // Revising the remembered note. It happens after the person steps away from
+  // a saved conversation (leaves this screen or the app), in the background.
+  // Nothing waits for it and nothing is shown if it fails. Whether remembering
+  // is on, and whether this phone has the key, is checked inside.
+  const typedCountRef = useRef(0);
+  const revisedAtTypedCountRef = useRef(0);
+  const reviseNote = useCallback(() => {
+    const current = stateRef.current;
+    if (notSavedRef.current || !current.journalEntryId) return;
+    if (current.stage === 'generating_acknowledgment' || current.stage === 'loading_clarify' || current.stage === 'loading_voices') return;
+    if (typedCountRef.current === revisedAtTypedCountRef.current) return;
+    const typedCount = typedCountRef.current;
+    revisedAtTypedCountRef.current = typedCount;
+    reviseNoteAfterConversation(
+      { messages: current.messages, savedAt: new Date().toISOString() },
+      (system, message) => aiService.askForMemoryNote(system, message)
+    ).then((outcome) => {
+      // A failed attempt may be tried again the next time the person steps away.
+      if (outcome === 'failed' && revisedAtTypedCountRef.current === typedCount) {
+        revisedAtTypedCountRef.current = -1;
+      }
+    });
+  }, []);
+
+  // Catching up: if the app was closed before the last conversation's
+  // revision finished, take that conversation in now. Once, when the chat opens.
+  useEffect(() => {
+    (async () => {
+      if ((await getEncryptionKeyState()) !== 'ready') return;
+      const { entries } = await getJournalEntries({ limit: 3 });
+      await catchUpNote(entries, (system, message) => aiService.askForMemoryNote(system, message));
+    })().catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') reviseNote();
+    });
+    return () => {
+      subscription.remove();
+      reviseNote();
+    };
+  }, [reviseNote]);
+  useFocusEffect(useCallback(() => () => reviseNote(), [reviseNote]));
 
   // Ref for chat input
   const chatInputRef = useRef<ChatInputRef>(null);
@@ -391,9 +458,16 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
         // ran out of time can no longer reach the screen.
         const arriving: ArrivingReplySource = { words: '', complete: false };
         setArrivingReply(arriving);
-        const reply = await aiService.getCompanionReply(call.transcript, call.shownThinkers, (words) => {
-          arriving.words = words;
-        });
+        const reply = await aiService.getCompanionReply(
+          call.transcript,
+          call.shownThinkers,
+          (words) => {
+            arriving.words = words;
+          },
+          call.memory
+        );
+        // True only when memory really was in front of the companion for this reply.
+        const usedMemory = !!call.memory;
         // The whole reply is here. Let its last words finish appearing before
         // the finished reply takes their place.
         await new Promise<void>((resolve) => {
@@ -407,9 +481,9 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
         });
         replySettledRef.current = null;
         return () => {
-          if (reply.text) addReflectionAcknowledgment(reply.text);
+          if (reply.text) addReflectionAcknowledgment(reply.text, usedMemory);
           // Rarely, the companion brings one voice; it shows after its words.
-          if (reply.voice) addOfferedVoice(reply.voice);
+          if (reply.voice) addOfferedVoice(reply.voice, usedMemory);
         };
       }
     }
@@ -461,6 +535,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
         kind: 'reply',
         transcript: buildCompanionTranscript(state.messages, state.availableVoices),
         shownThinkers: state.shownThinkers,
+        memory: memoryRef.current,
       });
     }
   }, [state.stage]);
@@ -495,6 +570,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   };
 
   const handleSubmit = async (text: string) => {
+    typedCountRef.current += 1;
     if (aiFailure) {
       handleSubmitAfterFailure(text, aiFailure.call);
       return;
@@ -776,6 +852,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
           hideSkeleton={!!aiFailure}
           arrivingReply={arrivingReply}
           onArrivingReplySettled={() => replySettledRef.current?.()}
+          onSeeMemory={() => router.push('/remembers')}
           notice={
             conversationNotSaved ? (
               <NotSavedNotice onWhatCanIDo={() => router.push('/journals?keyHelp=1')} />

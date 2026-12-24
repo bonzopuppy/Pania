@@ -23,6 +23,18 @@ Your journal is yours. We can't read it, we don't sell it, and AI doesn't train 
 - Even with full database access, journal content is unreadable — it's base64 ciphertext in Supabase.
 - Public/non-personal fields (tradition, thinker, passage text, source, context, reflection question) are **not encrypted** — these are published wisdom, not user data.
 
+### What Pania Remembers (PAN-17, 2026-12-23)
+- **What is kept:** a short note, six lines at most, in plain tentative sentences about what the person seems to be carrying. It is rewritten after a conversation so that it stays short; it is not a summary of every entry. Alongside it, a record of any lines the person removed, kept only so those lines are not written again.
+- **Where it is kept:** in one row per person in the `companion_memory` table, as a single encrypted value. It is encrypted on the device before it leaves it, with the same key and method as journal entries (AES-256-GCM, the key in the person's own iCloud Keychain). We cannot read it. A new phone that has the key gets it back.
+- **What the server can read in that row:** whose row it is, whether remembering is on or paused, and when the row was made and last changed. Nothing else.
+- **Traditions and voices that have landed are not stored at all.** The app works them out on the device from the voice the person chose in each saved entry (the `tradition` and `thinker` fields, which were already stored readable).
+- **Who sees the note in the clear:** the person, on the "What Pania remembers" page; and the AI, for the length of a request, in two cases: when the companion replies with remembering on (the note is part of its instructions), and when the note is revised after a conversation (the old note, the removed lines and that conversation are sent). Both go through `claude-proxy`, which stores nothing, and through the same scrubbing of names, emails and numbers as everything else. The AI is told to leave out health details, anything about a crisis, names and places, and anything the person did not say themselves. That is an instruction to the AI, not a guarantee: the person can read every line and remove any of it.
+- **Paused** means nothing new is written and nothing is given to the AI. Nothing is erased.
+- **Remove a line** takes it out and records it so it is not written again. **Erase everything** removes the note and the record of removed lines; only the time of the erase is left. Neither touches journal entries.
+- **A phone without the journal key** neither reads, uses nor writes what is remembered, and the page says "Can't be shown on this phone". What it cannot open, it never overwrites.
+- **Deleting the account** deletes the row, and the row is also tied to the account in the database so it cannot outlive it.
+- **Default:** remembering is on unless the person pauses it.
+
 ### PII Scrubbing Before AI
 - Before any text is sent to Anthropic, we strip:
   - Email addresses
@@ -42,7 +54,7 @@ Your journal is yours. We can't read it, we don't sell it, and AI doesn't train 
 ### Near-Term
 - ~~**Rotate the Anthropic API key**~~ — Done. Old exposed key revoked, new key set via Supabase secrets only.
 - **Cloud encryption key backup** — iPhone done in code (PAN-48, iCloud Keychain); still to be proven on real iPhones and still needs the "this phone cannot read your entries" screen. Android (Google encrypted backup) waits for the Android launch, so on Android key loss is still data loss.
-- **Companion memory (decided 2026-12-23)** — when the companion starts remembering (Stage 2), what it remembers is encrypted on the device like journal entries, so we still cannot read it. The key is backed up to the person's own iCloud or Google account, never to us. Key backup ships before any memory feature. Moving between iPhone and Android would need a recovery phrase; that is deferred.
+- **Companion memory (decided 2026-12-23; built in PAN-17, see "What Pania Remembers" above)** — when the companion starts remembering (Stage 2), what it remembers is encrypted on the device like journal entries, so we still cannot read it. The key is backed up to the person's own iCloud or Google account, never to us. Key backup ships before any memory feature. Moving between iPhone and Android would need a recovery phrase; that is deferred.
 - **What the person controls (decided 2026-12-23)** — what the companion remembers is shown to the person in the app. They can erase single lines or erase everything. Turning remembering off pauses it: nothing new is added and nothing is used in conversation, but nothing is erased until the person erases it.
 - **A phone without the key (decided 2026-12-23)** — the app never makes a replacement key by itself. It says plainly that earlier entries cannot be shown on this phone and that a conversation held in that state is not saved. Starting fresh with a new key happens only when the person chooses it, and the old entries are kept.
 - **Privacy Pledge page** — Day One-style plain language page in the app: "your entries are yours, we can't read them, we don't sell data, AI doesn't train on your data, delete means delete."
