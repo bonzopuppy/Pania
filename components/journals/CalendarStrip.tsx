@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import VoicesGuideIcon from '@/assets/images/patterns/voices-guide.svg';
 import { Colors, Fonts, Typography, Spacing, BorderRadius, Palette } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { localDayKey } from '@/services/dayKey';
 import { router } from 'expo-router';
 import { TRADITION_GRADIENTS, Tradition } from '@/utils/traditionAnalytics';
 
@@ -84,7 +85,7 @@ export default function CalendarStrip({
   };
 
   const getDateKey = (date: Date): string => {
-    return date.toISOString().split('T')[0];
+    return localDayKey(date);
   };
 
   const isToday = (date: Date): boolean => {
