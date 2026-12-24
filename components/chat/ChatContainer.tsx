@@ -466,8 +466,6 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
           },
           call.memory
         );
-        // True only when memory really was in front of the companion for this reply.
-        const usedMemory = !!call.memory;
         // The whole reply is here. Let its last words finish appearing before
         // the finished reply takes their place.
         await new Promise<void>((resolve) => {
@@ -481,9 +479,9 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
         });
         replySettledRef.current = null;
         return () => {
-          if (reply.text) addReflectionAcknowledgment(reply.text, usedMemory);
+          if (reply.text) addReflectionAcknowledgment(reply.text);
           // Rarely, the companion brings one voice; it shows after its words.
-          if (reply.voice) addOfferedVoice(reply.voice, usedMemory);
+          if (reply.voice) addOfferedVoice(reply.voice);
         };
       }
     }
@@ -852,7 +850,6 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
           hideSkeleton={!!aiFailure}
           arrivingReply={arrivingReply}
           onArrivingReplySettled={() => replySettledRef.current?.()}
-          onSeeMemory={() => router.push('/remembers')}
           notice={
             conversationNotSaved ? (
               <NotSavedNotice onWhatCanIDo={() => router.push('/journals?keyHelp=1')} />

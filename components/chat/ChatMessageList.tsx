@@ -9,7 +9,6 @@ import VoicesSetAsideLine from './VoicesSetAsideLine';
 import ExpandedVoice from './ExpandedVoice';
 import PromptChips from './PromptChips';
 import ArrivingReply, { ArrivingReplySource } from './ArrivingReply';
-import MemoryMention from './MemoryMention';
 
 const FigmaColors = {
   text: '#282621',
@@ -41,8 +40,6 @@ interface ChatMessageListProps {
    * greeting, or at the very top when the conversation has no greeting.
    */
   notice?: React.ReactNode;
-  /** Opens "What Pania remembers" from the line under a reply that drew on it. */
-  onSeeMemory?: () => void;
 }
 
 export default function ChatMessageList({
@@ -64,7 +61,6 @@ export default function ChatMessageList({
   arrivingReply = null,
   onArrivingReplySettled,
   notice = null,
-  onSeeMemory,
 }: ChatMessageListProps) {
   const fonts = Fonts;
   const scrollViewRef = useRef<ScrollView>(null);
@@ -151,22 +147,6 @@ export default function ChatMessageList({
       scrollViewRef.current?.scrollToEnd({ animated: true });
     }, 100);
   }, [messages, stage]);
-
-  // The quiet line under the companion's latest reply, when that reply was
-  // written with what Pania remembers. It goes once the person writes again.
-  const lastMessage = messages[messages.length - 1];
-  const memoryMention =
-    onSeeMemory &&
-    !arrivingReply &&
-    lastMessage &&
-    (lastMessage.type === 'reflection_acknowledgment' || lastMessage.type === 'offered_voice') &&
-    lastMessage.usedMemory ? (
-      <MemoryMention
-        onSeeWhat={onSeeMemory}
-        // The reply leaves 24pt under its text; a voice's question leaves 16pt.
-        spaceAbove={lastMessage.type === 'offered_voice' ? Spacing.md : Spacing.lg}
-      />
-    ) : null;
 
   const renderMessage = (message: ChatMessage, index: number) => {
     // Handle voice_cards specially
@@ -286,7 +266,6 @@ export default function ChatMessageList({
     >
       {notice && messages[0]?.type !== 'greeting' ? <View style={styles.noticeAtTop}>{notice}</View> : null}
       {messages.map((message, index) => renderMessage(message, index))}
-      {memoryMention}
       {arrivingReply && (
         <ArrivingReply
           source={arrivingReply}

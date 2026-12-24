@@ -14,14 +14,12 @@ export type ChatMessage =
   | { type: 'loading'; text?: string; id: string }
   // The companion's own words. Used for every reply after the first voice cards
   // (the name is from when this was only an acknowledgment of a reflection).
-  // `usedMemory` is true when the reply was written with what Pania remembers
-  // in front of the companion. It is not saved with the conversation.
-  | { type: 'reflection_acknowledgment'; text: string; usedMemory?: boolean; id: string }
+  | { type: 'reflection_acknowledgment'; text: string; id: string }
   // The person tapped "None of these speak to me". Not shown; kept so the
   // companion, and the saved conversation, know it happened.
   | { type: 'voices_declined'; id: string }
   // A single voice the companion brought mid-conversation.
-  | { type: 'offered_voice'; voice: Passage; usedMemory?: boolean; id: string };
+  | { type: 'offered_voice'; voice: Passage; id: string };
 
 export type ChatStage =
   | 'initial'
@@ -268,9 +266,9 @@ interface ChatContextValue {
   addUserMessage: (text: string) => void;
   setUserInput: (text: string) => void;
   setClarification: (text: string) => void;
-  addReflectionAcknowledgment: (text: string, usedMemory?: boolean) => void;
+  addReflectionAcknowledgment: (text: string) => void;
   declineVoices: () => void;
-  addOfferedVoice: (voice: Passage, usedMemory?: boolean) => void;
+  addOfferedVoice: (voice: Passage) => void;
   addVoicesIntro: (text: string) => void;
   showVoiceCards: (voices: Passage[]) => void;
   selectVoice: (voice: Passage) => void;
@@ -358,10 +356,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: 'SET_CLARIFICATION', clarification: text });
   }, []);
 
-  const addReflectionAcknowledgment = useCallback((text: string, usedMemory = false) => {
+  const addReflectionAcknowledgment = useCallback((text: string) => {
     dispatch({
       type: 'ADD_MESSAGE',
-      message: { type: 'reflection_acknowledgment', text, usedMemory, id: generateId() },
+      message: { type: 'reflection_acknowledgment', text, id: generateId() },
     });
     dispatch({ type: 'SET_STAGE', stage: 'reflection_acknowledged' });
   }, []);
@@ -377,10 +375,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   // A single voice the companion brought. It is not the person's chosen voice,
   // so selectedVoice is left alone.
-  const addOfferedVoice = useCallback((voice: Passage, usedMemory = false) => {
+  const addOfferedVoice = useCallback((voice: Passage) => {
     dispatch({
       type: 'ADD_MESSAGE',
-      message: { type: 'offered_voice', voice, usedMemory, id: generateId() },
+      message: { type: 'offered_voice', voice, id: generateId() },
     });
     dispatch({ type: 'ADD_SHOWN_THINKERS', thinkers: [voice.thinker] });
     dispatch({ type: 'SET_STAGE', stage: 'reflection_acknowledged' });

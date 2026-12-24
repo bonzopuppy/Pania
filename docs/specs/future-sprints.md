@@ -29,6 +29,7 @@ The companion draws on past entries: recurring themes, what the person was carry
 - Decided by David on 2026-12-23: the drafted screens for a phone that cannot read old entries are approved as the design to build from.
 - Decided by David on 2026-12-23: a phone that cannot read old entries shows a card on My Journals and above the conversation, not a full-screen stop. People can still talk, with a standing notice that the conversation will not be saved. "Start fresh" is a second step, and old entries are kept.
 - Decided by David on 2026-12-23: the drafted "What Pania remembers" screens are approved as the design to build from (profile row, the page with remembering on, the page paused, and the mention in conversation).
+- Decided by David on 2026-12-24, after trying it: no mention in the conversation when memory is used. The small line under a reply ("Drawing on what Pania remembers") is removed; the page is reached from the profile row only. This replaces the "light mention" above.
 - The remembered note is rewritten as it grows so that it stays short, and is never a running list. This was Claude's recommendation; David has not ruled on it, and it is the first thing to revisit if the page feels wrong in use.
 - Still open: wording David has not seen on the locked-out screens (the "couldn't check" card and the confirmation before starting fresh).
 - Done when: the companion can refer accurately to something from a past entry without being asked, and the person can see and delete what it holds.
