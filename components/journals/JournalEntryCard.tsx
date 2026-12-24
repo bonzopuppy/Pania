@@ -1,11 +1,15 @@
 import React, { useRef, useState } from 'react';
-import { View, Text, Pressable, StyleSheet, Modal, Animated } from 'react-native';
+import { View, Text, Pressable, StyleSheet, Modal, Animated, Alert } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
 import { Swipeable } from 'react-native-gesture-handler';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { Fonts, Spacing, Palette, Typography } from '@/constants/theme';
 import { JournalEntry, ConversationData, getOtherVoiceNames, getCompanionLastWords } from '@/services/journal';
+import { buildCompanionTranscript } from '@/services/companion';
+import { COPY_CONVERSATION_ENABLED, conversationAsText } from '@/services/copyConversation';
 import PromptIcon from '@/assets/images/icons/prompt.svg';
 import DeleteIcon from '@/assets/images/icons/delete.svg';
 import MiniPattern from '@/assets/images/patterns/mini-pattern.svg';
@@ -97,6 +101,20 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
         </Animated.View>
       </Pressable>
     );
+  };
+
+  // Long press copies the whole conversation as plain text. No button shows
+  // for it; one switch (COPY_CONVERSATION_ENABLED) turns it off.
+  const handleLongPress = async () => {
+    const text = conversationAsText(entry, buildCompanionTranscript);
+    if (!text) return;
+    try {
+      await Clipboard.setStringAsync(text);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      Alert.alert('Copied');
+    } catch {
+      // Nothing was copied, so nothing is said.
+    }
   };
 
   const handlePress = () => {
@@ -195,6 +213,7 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
       {deleteModal}
       <Pressable
         onPress={handlePress}
+        onLongPress={COPY_CONVERSATION_ENABLED ? handleLongPress : undefined}
         style={({ pressed }) => [
           styles.cardContainer,
           {
@@ -309,6 +328,7 @@ export default function JournalEntryCard({ entry, onPress, onContinue, onDelete,
     {deleteModal}
     <Pressable
       onPress={handlePress}
+      onLongPress={COPY_CONVERSATION_ENABLED ? handleLongPress : undefined}
       style={({ pressed }) => [
         styles.cardContainer,
         {
