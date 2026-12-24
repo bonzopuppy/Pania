@@ -20,6 +20,8 @@ import { signOut, deleteAccount } from '@/services/auth';
 import { getJournalEntries, JournalEntry } from '@/services/journal';
 import SignupModal from '@/components/SignupModal';
 import { VoicesSection } from '@/components/profile';
+import { loadMemory } from '@/services/memory';
+import RowOpenIcon from '@/assets/images/icons/row_open.svg';
 
 // Profile-specific colors from Figma
 const ProfileColors = {
@@ -58,6 +60,9 @@ export default function ProfileScreen() {
   const [showSignupModal, setShowSignupModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [entries, setEntries] = useState<JournalEntry[]>([]);
+  // "On" or "Paused" on the What Pania remembers row. Blank while it is being
+  // looked up and when it cannot be known (no key on this phone, or offline).
+  const [rememberingLabel, setRememberingLabel] = useState('');
 
   const insets = useSafeAreaInsets();
   const fonts = Fonts;
@@ -67,6 +72,12 @@ export default function ProfileScreen() {
     const userId = await getUserId();
     setUserName(name);
     setIsLoggedIn(!!userId);
+
+    if (userId) {
+      loadMemory().then((memory) => {
+        setRememberingLabel(memory.status === 'ready' ? (memory.paused ? 'Paused' : 'On') : '');
+      });
+    }
 
     // Load journal entries for voices section
     if (userId) {
@@ -261,6 +272,29 @@ export default function ProfileScreen() {
           <VoicesSection entries={entries} />
         )}
 
+        {/* What Pania remembers: one row that opens its own page.
+            Figma: "App: decisions", "What Pania remembers: options (draft by
+            Claude)", frame 1 "Profile page, one new row". */}
+        {isLoggedIn && (
+          <Pressable
+            onPress={() => router.push('/remembers')}
+            accessibilityRole="button"
+            accessibilityLabel={`What Pania remembers${rememberingLabel ? `, ${rememberingLabel}` : ''}`}
+            style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}
+          >
+            <LinearGradient
+              colors={['rgba(255, 255, 255, 0.70)', 'rgba(255, 255, 255, 0.51)']}
+              style={styles.remembersRow}
+            >
+              <Text style={[styles.remembersLabel, { fontFamily: fonts?.serif }]}>What Pania remembers</Text>
+              <Text style={[styles.remembersState, { fontFamily: fonts?.sansMedium }]}>{rememberingLabel}</Text>
+              <View style={styles.remembersChevron}>
+                <RowOpenIcon width={16} height={16} />
+              </View>
+            </LinearGradient>
+          </Pressable>
+        )}
+
         {/* Personal Information Section */}
         <LinearGradient
           colors={[ProfileColors.cardGradient.top, ProfileColors.cardGradient.bottom]}
@@ -449,6 +483,29 @@ const styles = StyleSheet.create({
     padding: Spacing.lg,
     borderRadius: 24,
     overflow: 'hidden',
+  },
+  remembersRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 24,
+    paddingVertical: 20,
+    borderRadius: 24,
+    overflow: 'hidden',
+  },
+  remembersLabel: {
+    flex: 1,
+    fontSize: 16,
+    lineHeight: 20,
+    color: ProfileColors.text,
+  },
+  remembersState: {
+    fontSize: 14,
+    lineHeight: 18.9,
+    color: 'rgba(40, 38, 33, 0.6)',
+  },
+  remembersChevron: {
+    transform: [{ rotate: '-90deg' }],
   },
   sectionTitle: {
     fontSize: 20,

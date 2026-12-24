@@ -113,6 +113,46 @@ CREATE POLICY "Users can manage own preferences"
   USING (auth.uid() = user_id);
 
 -- ============================================
+-- 4b. Create companion_memory table ("What Pania remembers", PAN-17)
+-- ============================================
+-- One row per person. `memory_encrypted` is ciphertext, encrypted on the
+-- person's device like their journal entries; the server cannot read it.
+-- The other columns say nothing personal. Mirrors
+-- supabase/migrations/20261223000000_companion_memory.sql.
+CREATE TABLE IF NOT EXISTS companion_memory (
+  user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  memory_encrypted TEXT,
+  paused BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Enable Row Level Security
+ALTER TABLE companion_memory ENABLE ROW LEVEL SECURITY;
+
+-- Policies: each person reaches only their own row
+CREATE POLICY "Users can view own companion memory"
+  ON companion_memory
+  FOR SELECT
+  USING (auth.uid() = user_id);
+
+CREATE POLICY "Users can insert own companion memory"
+  ON companion_memory
+  FOR INSERT
+  WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users can update own companion memory"
+  ON companion_memory
+  FOR UPDATE
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users can delete own companion memory"
+  ON companion_memory
+  FOR DELETE
+  USING (auth.uid() = user_id);
+
+-- ============================================
 -- 5. Create function to handle new user signup
 -- ============================================
 CREATE OR REPLACE FUNCTION handle_new_user()

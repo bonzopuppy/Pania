@@ -134,6 +134,11 @@ ${VOICE_MARKER}
 
 When you are not bringing a voice, write only your reply, with no marker.`;
 
+/** The companion's instructions, with what Pania remembers added when there is any. */
+export function withMemory(systemPrompt: string, memory: string | null | undefined): string {
+  return memory ? `${systemPrompt}\n\n${memory}` : systemPrompt;
+}
+
 // Default model for wisdom, clarifying questions and the companion's replies.
 // Sonnet 5.5 does not accept assistant prefill, so the JSON calls rely on the
 // "Respond in JSON only" prompts plus parseJSON.
@@ -145,6 +150,7 @@ const TIMEOUT_MS = {
   clarify: 30_000,
   wisdom: 60_000, // four passages, the longest reply
   reply: 45_000, // the companion's words, sometimes with one voice after them
+  note: 45_000, // revising the remembered note, in the background
 };
 
 /** Thrown when an AI call ran out of time. */
@@ -408,13 +414,17 @@ Please surface 4 NEW passages from different traditions that speak to this situa
    * @param shownThinkers thinkers already shown, which it must not bring again
    * @param onWords called as the reply arrives, with the companion's words so
    *   far. Never includes the voice marker or anything after it.
+   * @param memory what Pania remembers, already written as instructions (see
+   *   buildMemoryPromptSection). Leave out when nothing is to be used.
    */
   async getCompanionReply(
     transcript: string,
     shownThinkers: string[],
-    onWords?: (wordsSoFar: string) => void
+    onWords?: (wordsSoFar: string) => void,
+    memory?: string | null
   ): Promise<CompanionReply> {
     const safeTranscript = await this.anonymizeText(transcript);
+    const safeMemory = memory ? await this.anonymizeText(memory) : null;
     const userMessage = `The conversation so far:
 
 ${safeTranscript}
@@ -422,7 +432,7 @@ ${safeTranscript}
 ${shownThinkers.length ? `Thinkers already shown (do not bring a voice from any of them): ${shownThinkers.join(', ')}\n\n` : ''}Write the companion's next reply.`;
 
     const response = await withTimeout(TIMEOUT_MS.reply, (signal) =>
-      this.callClaudeLive(COMPANION_SYSTEM_PROMPT, userMessage, {
+      this.callClaudeLive(withMemory(COMPANION_SYSTEM_PROMPT, safeMemory), userMessage, {
         max_tokens: 2048,
         signal,
         onText: (soFar) => onWords?.(visibleCompanionText(soFar)),
@@ -430,6 +440,19 @@ ${shownThinkers.length ? `Thinkers already shown (do not bring a voice from any 
     );
 
     return parseCompanionReply(response, shownThinkers);
+  }
+
+  /**
+   * One plain request for revising the remembered note (services/memory.ts
+   * supplies the instructions and reads the answer). Goes through the same
+   * proxy as everything else, with the same scrubbing of names and contact
+   * details. Throws on any failure; the caller leaves the note as it was.
+   */
+  async askForMemoryNote(system: string, message: string): Promise<string> {
+    const safeMessage = await this.anonymizeText(message);
+    return withTimeout(TIMEOUT_MS.note, (signal) =>
+      this.callClaudeStreaming(system, safeMessage, { max_tokens: 1024, signal })
+    );
   }
 }
 

@@ -1,0 +1,522 @@
+// Run with: npm test   (needs Node 22.18+ / 23.6+, which runs .ts files directly)
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  EMPTY_NOTE_MARKER,
+  MAX_NOTE_LINES,
+  NOTE_REVISION_SYSTEM_PROMPT,
+  applyRevision,
+  buildMemoryPromptSection,
+  buildNoteRevisionMessage,
+  changeMemory,
+  deriveVoiceLines,
+  emptyMemory,
+  eraseEverything,
+  hasAnythingStored,
+  parseMemoryContent,
+  parseRevisedNote,
+  pickConversationToCatchUp,
+  readMemory,
+  removeNoteLine,
+  removeVoiceLine,
+  reviseNote,
+  setMemoryPaused,
+} from '../memoryRules.ts';
+
+// ---------------------------------------------------------------------------
+// Stand-ins
+// ---------------------------------------------------------------------------
+
+/** Pretend cipher: "locked(<key>):<text>" opens only with that key. */
+const lock = (key, text) => `locked(${key}):${text}`;
+const unlock = (key, value) => {
+  const prefix = `locked(${key}):`;
+  if (!value.startsWith(prefix)) throw new Error('wrong key');
+  return value.slice(prefix.length);
+};
+
+/** An in-memory stand-in for the server table plus this phone's key. */
+function fakeServer({ row = null, key = 'key-A', keyState = 'ready', tableMissing = false } = {}) {
+  const server = {
+    row,
+    writes: 0,
+    keyState,
+    tableMissing,
+    deps: {
+      keyState: async () => server.keyState,
+      fetchRow: async () => {
+        if (server.tableMissing) throw new Error('relation "companion_memory" does not exist');
+        return server.row ? { ...server.row } : null;
+      },
+      saveRow: async (fields) => {
+        if (server.tableMissing) throw new Error('relation "companion_memory" does not exist');
+        server.writes += 1;
+        server.row = { ciphertext: null, paused: false, ...server.row, ...fields };
+      },
+      encrypt: async (text) => lock(key, text),
+      decrypt: async (value) => unlock(key, value),
+    },
+    /** What is stored, decrypted (test-only). */
+    stored: () => (server.row?.ciphertext ? parseMemoryContent(unlock(key, server.row.ciphertext)) : null),
+  };
+  return server;
+}
+
+const withLines = (...texts) => ({
+  ...emptyMemory(),
+  lines: texts.map((text, index) => ({ id: `line-${index + 1}`, text })),
+});
+const rowHolding = (content, { key = 'key-A', paused = false } = {}) => ({
+  ciphertext: lock(key, JSON.stringify(content)),
+  paused,
+});
+
+let idCounter = 0;
+const newId = () => `new-${++idCounter}`;
+
+/** A model that answers with fixed text and records what it was asked. */
+function stubModel(answer) {
+  const model = {
+    calls: [],
+    ask: async (system, message) => {
+      model.calls.push({ system, message });
+      if (answer instanceof Error) throw answer;
+      return typeof answer === 'function' ? answer() : answer;
+    },
+  };
+  return model;
+}
+
+const CONVERSATION = { transcript: 'Person (what they first wrote): Work has been a lot lately.', savedAt: '2026-12-23T10:00:00.000Z' };
+
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
+
+test('a person with no row yet: nothing remembered, and remembering is on', async () => {
+  const state = await readMemory(fakeServer().deps);
+  assert.equal(state.status, 'ready');
+  assert.equal(state.paused, false);
+  assert.deepEqual(state.content.lines, []);
+});
+
+test('what is stored comes back as it was written', async () => {
+  const server = fakeServer({ row: rowHolding(withLines('You seem to be carrying a lot at work.')) });
+  const state = await readMemory(server.deps);
+  assert.equal(state.status, 'ready');
+  assert.deepEqual(state.content.lines.map((line) => line.text), ['You seem to be carrying a lot at work.']);
+});
+
+test('the table is missing: behaves as nothing remembered, never throws', async () => {
+  const server = fakeServer({ tableMissing: true });
+  assert.deepEqual(await readMemory(server.deps), { status: 'unavailable' });
+  const change = await changeMemory(server.deps, () => withLines('x'));
+  assert.equal(change.saved, false);
+  const pause = await setMemoryPaused(server.deps, true);
+  assert.equal(pause.saved, false);
+  const outcome = await reviseNote({ ...server.deps, askModel: stubModel('- A line.').ask, newId }, CONVERSATION);
+  assert.equal(outcome, 'skipped');
+});
+
+for (const keyState of ['key-missing', 'unverified']) {
+  test(`a phone without the key (${keyState}): memory is not read, used or written`, async () => {
+    const server = fakeServer({ row: rowHolding(withLines('A line.')), keyState });
+    let fetched = false;
+    const deps = { ...server.deps, fetchRow: async () => { fetched = true; return server.row; } };
+    const model = stubModel('- Something new.');
+
+    assert.deepEqual(await readMemory(deps), { status: 'locked' });
+    assert.equal(fetched, false, 'the row is not even fetched');
+    assert.equal((await changeMemory(deps, () => withLines('x'))).saved, false);
+    assert.equal((await setMemoryPaused(deps, true)).saved, false);
+    assert.equal(await reviseNote({ ...deps, askModel: model.ask, newId }, CONVERSATION), 'skipped');
+    assert.equal(model.calls.length, 0, 'the model is not asked');
+    assert.equal(server.writes, 0);
+  });
+}
+
+test('memory written under a key this phone does not hold is locked and never written over', async () => {
+  const original = rowHolding(withLines('From the other phone.'), { key: 'key-B' });
+  const server = fakeServer({ row: original, key: 'key-A' });
+
+  assert.deepEqual(await readMemory(server.deps), { status: 'locked' });
+  await changeMemory(server.deps, () => eraseEverything('2026-12-23T00:00:00.000Z'));
+  await reviseNote({ ...server.deps, askModel: stubModel('- New.').ask, newId }, CONVERSATION);
+  assert.equal(server.writes, 0);
+  assert.deepEqual(server.row, original);
+});
+
+test('nobody signed in: unavailable', async () => {
+  assert.deepEqual(await readMemory(fakeServer({ keyState: 'signed-out' }).deps), { status: 'unavailable' });
+});
+
+test('a damaged document reads as empty instead of failing', () => {
+  assert.deepEqual(parseMemoryContent('not json'), emptyMemory());
+  assert.deepEqual(parseMemoryContent('{"lines":[{"id":1,"text":"x"},{"id":"a","text":"  Kept. "}],"removed":[3,"gone"]}').lines, [
+    { id: 'a', text: 'Kept.' },
+  ]);
+});
+
+// ---------------------------------------------------------------------------
+// Encryption
+// ---------------------------------------------------------------------------
+
+test('only ciphertext and the paused flag reach the server', async () => {
+  const server = fakeServer();
+  const seen = [];
+  const deps = { ...server.deps, saveRow: async (fields) => { seen.push(fields); await server.deps.saveRow(fields); } };
+
+  await changeMemory(deps, () => withLines('You seem to be carrying worry about your sister.'));
+  await setMemoryPaused(deps, true);
+
+  assert.equal(seen.length, 2);
+  assert.deepEqual(Object.keys(seen[0]), ['ciphertext']);
+  assert.ok(seen[0].ciphertext.startsWith('locked(key-A):'));
+  assert.deepEqual(seen[1], { paused: true });
+});
+
+// ---------------------------------------------------------------------------
+// Pausing
+// ---------------------------------------------------------------------------
+
+test('pausing erases nothing, and resuming brings it all back into use', async () => {
+  const server = fakeServer({ row: rowHolding(withLines('One.', 'Two.')) });
+  const before = server.row.ciphertext;
+
+  const paused = await setMemoryPaused(server.deps, true);
+  assert.equal(paused.state.paused, true);
+  assert.equal(server.row.ciphertext, before);
+  assert.deepEqual((await readMemory(server.deps)).content.lines.map((l) => l.text), ['One.', 'Two.']);
+
+  const resumed = await setMemoryPaused(server.deps, false);
+  assert.equal(resumed.state.paused, false);
+  assert.equal(server.row.ciphertext, before);
+});
+
+test('while paused nothing new is added: the model is not even asked', async () => {
+  const server = fakeServer({ row: rowHolding(withLines('One.'), { paused: true }) });
+  const model = stubModel('- One.\n- Two.');
+  assert.equal(await reviseNote({ ...server.deps, askModel: model.ask, newId }, CONVERSATION), 'skipped');
+  assert.equal(model.calls.length, 0);
+  assert.equal(server.writes, 0);
+});
+
+test('paused while the model was answering: the revision is dropped', async () => {
+  const server = fakeServer({ row: rowHolding(withLines('One.')) });
+  const model = stubModel(() => {
+    server.row = { ...server.row, paused: true };
+    return '- One.\n- Two.';
+  });
+  assert.equal(await reviseNote({ ...server.deps, askModel: model.ask, newId }, CONVERSATION), 'skipped');
+  assert.deepEqual(server.stored().lines.map((l) => l.text), ['One.']);
+});
+
+test('pausing someone who has no row yet stores the flag and nothing else', async () => {
+  const server = fakeServer();
+  await setMemoryPaused(server.deps, true);
+  assert.deepEqual(server.row, { ciphertext: null, paused: true });
+  assert.equal((await readMemory(server.deps)).paused, true);
+});
+
+// ---------------------------------------------------------------------------
+// Removing a line, erasing everything
+// ---------------------------------------------------------------------------
+
+test('removing one line leaves the others and records the removed one', async () => {
+  const server = fakeServer({ row: rowHolding(withLines('One.', 'Two.', 'Three.')) });
+  const { state, saved } = await changeMemory(server.deps, (content) => removeNoteLine(content, 'line-2'));
+  assert.equal(saved, true);
+  assert.deepEqual(state.content.lines.map((l) => l.text), ['One.', 'Three.']);
+  assert.deepEqual(server.stored().removed, ['Two.']);
+});
+
+test('removing a line that is not there changes nothing and writes nothing', async () => {
+  const server = fakeServer({ row: rowHolding(withLines('One.')) });
+  const { saved } = await changeMemory(server.deps, (content) => removeNoteLine(content, 'no-such-line'));
+  assert.equal(saved, false);
+  assert.equal(server.writes, 0);
+});
+
+test('erase everything: the note, the removed lines and the voice choices all go; the switch stays', async () => {
+  const content = { ...withLines('One.', 'Two.'), removed: ['Gone.'] };
+  const server = fakeServer({ row: rowHolding(content, { paused: true }) });
+  const now = '2026-12-23T12:00:00.000Z';
+
+  await changeMemory(server.deps, () => eraseEverything(now));
+
+  const stored = server.stored();
+  assert.deepEqual(stored.lines, []);
+  assert.deepEqual(stored.removed, []);
+  assert.equal(stored.erasedAt, now);
+  assert.equal(server.row.paused, true, 'erasing does not change on/paused');
+  assert.ok(!server.row.ciphertext.includes('One.') && !server.row.ciphertext.includes('Gone.'));
+
+  const entries = [
+    { tradition: 'stoicism', thinker: 'Seneca', created_at: '2026-12-01T00:00:00.000Z' },
+    { tradition: 'stoicism', thinker: 'Seneca', created_at: '2026-12-02T00:00:00.000Z' },
+  ];
+  assert.deepEqual(deriveVoiceLines(entries, stored), []);
+  assert.equal(hasAnythingStored(stored, []), false);
+});
+
+// ---------------------------------------------------------------------------
+// The note: reading the model's answer
+// ---------------------------------------------------------------------------
+
+test('a well-formed answer becomes note lines', () => {
+  assert.deepEqual(
+    parseRevisedNote('- You seem to be carrying a lot at work.\n- You\u2019ve wondered whether to move closer to family.\n'),
+    ['You seem to be carrying a lot at work.', 'You\u2019ve wondered whether to move closer to family.']
+  );
+});
+
+test('the empty-note word means an empty note', () => {
+  assert.deepEqual(parseRevisedNote(EMPTY_NOTE_MARKER), []);
+  assert.deepEqual(parseRevisedNote(`  ${EMPTY_NOTE_MARKER.toLowerCase()}.\n`), []);
+});
+
+test('an answer that is not in the agreed form is refused', () => {
+  assert.throws(() => parseRevisedNote(''));
+  assert.throws(() => parseRevisedNote('Here is the updated note:\n- A line.'));
+  assert.throws(() => parseRevisedNote('I cannot help with that.'));
+  assert.throws(() => parseRevisedNote('- A line.\nAnd a closing remark.'));
+});
+
+test('the note never grows past its limit, repeats are dropped, long lines are left out', () => {
+  const many = Array.from({ length: 10 }, (_, i) => `- Line number ${i + 1}.`).join('\n');
+  assert.equal(parseRevisedNote(many).length, MAX_NOTE_LINES);
+  assert.deepEqual(parseRevisedNote('- Same line.\n- same  line\n- Other.'), ['Same line.', 'Other.']);
+  assert.deepEqual(parseRevisedNote(`- Short.\n- ${'long '.repeat(60)}`), ['Short.']);
+});
+
+test('the request gives the model the note, the removed lines and the conversation', () => {
+  const message = buildNoteRevisionMessage(['Kept line.'], ['Removed line.'], 'Person: hello');
+  assert.match(message, /The note as it stands:\n- Kept line\./);
+  assert.match(message, /never restore these[^\n]*\n- Removed line\./);
+  assert.match(message, /Person: hello/);
+  assert.match(buildNoteRevisionMessage([], [], 'x'), /The note as it stands:\n\(none\)/);
+});
+
+test('the instructions carry the rules the note must keep', () => {
+  for (const rule of [
+    new RegExp(`At most ${MAX_NOTE_LINES} lines`),
+    /tentatively/i,
+    /Never a diagnosis, a label, a verdict/,
+    /No health details/,
+    /self-harm, suicide, abuse, violence or any crisis/,
+    /Only what the person themselves said/,
+    /Never restore a removed line/,
+    /drop lines that no longer seem current/,
+    new RegExp(`write only the word ${EMPTY_NOTE_MARKER}`),
+  ]) {
+    assert.match(NOTE_REVISION_SYSTEM_PROMPT, rule);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The note: revising it (stubbed model)
+// ---------------------------------------------------------------------------
+
+test('a revision replaces the note; unchanged lines keep their ids; new ones get new ids', async () => {
+  const server = fakeServer({ row: rowHolding(withLines('Work has felt heavy.', 'An old concern.')) });
+  const model = stubModel('- Work has felt heavy.\n- You seem unsure about the move.');
+
+  const outcome = await reviseNote({ ...server.deps, askModel: model.ask, newId }, CONVERSATION);
+
+  assert.equal(outcome, 'revised');
+  const stored = server.stored();
+  assert.deepEqual(stored.lines.map((l) => l.text), ['Work has felt heavy.', 'You seem unsure about the move.']);
+  assert.equal(stored.lines[0].id, 'line-1');
+  assert.match(stored.lines[1].id, /^new-/);
+  assert.equal(stored.revisedThrough, CONVERSATION.savedAt);
+  assert.equal(model.calls[0].system, NOTE_REVISION_SYSTEM_PROMPT);
+  assert.match(model.calls[0].message, /- An old concern\./);
+});
+
+test('a failed or muddled model answer leaves the note exactly as it was, without throwing', async () => {
+  for (const answer of [new Error('network down'), 'Sure! Here is the note.', '']) {
+    const server = fakeServer({ row: rowHolding(withLines('One.')) });
+    const before = server.row.ciphertext;
+    const outcome = await reviseNote({ ...server.deps, askModel: stubModel(answer).ask, newId }, CONVERSATION);
+    assert.equal(outcome, 'failed');
+    assert.equal(server.row.ciphertext, before);
+  }
+});
+
+test('a save that fails is reported as failed, not thrown', async () => {
+  const server = fakeServer({ row: rowHolding(withLines('One.')) });
+  const deps = { ...server.deps, saveRow: async () => { throw new Error('offline'); } };
+  assert.equal(await reviseNote({ ...deps, askModel: stubModel('- Two.').ask, newId }, CONVERSATION), 'failed');
+});
+
+test('an empty conversation is not sent to the model', async () => {
+  const server = fakeServer();
+  const model = stubModel('- x');
+  assert.equal(await reviseNote({ ...server.deps, askModel: model.ask, newId }, { transcript: '  ', savedAt: null }), 'skipped');
+  assert.equal(model.calls.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// A removed line stays removed
+// ---------------------------------------------------------------------------
+
+test('a removed line stays removed: the model is told, and if it restores the line anyway it is dropped', async () => {
+  const server = fakeServer({
+    row: rowHolding(withLines("You seem to be carrying worry about your father.", 'Work has felt heavy.')),
+  });
+  await changeMemory(server.deps, (content) => removeNoteLine(content, 'line-1'));
+
+  // The model ignores the instruction and brings the line back, slightly restyled.
+  const model = stubModel("- you seem to be carrying worry about your father\n- Work has felt heavy.\n- A new line.");
+  const outcome = await reviseNote({ ...server.deps, askModel: model.ask, newId }, CONVERSATION);
+
+  assert.equal(outcome, 'revised');
+  assert.match(model.calls[0].message, /never restore these[^\n]*\n- You seem to be carrying worry about your father\./);
+  assert.doesNotMatch(model.calls[0].message, /The note as it stands:\n- You seem to be carrying worry/);
+  const stored = server.stored();
+  assert.deepEqual(stored.lines.map((l) => l.text), ['Work has felt heavy.', 'A new line.']);
+  assert.deepEqual(stored.removed, ["You seem to be carrying worry about your father."]);
+
+  // And it stays out on every later revision too.
+  await reviseNote(
+    { ...server.deps, askModel: stubModel("- You seem to be carrying worry about your father.").ask, newId },
+    CONVERSATION
+  );
+  assert.deepEqual(server.stored().lines, []);
+});
+
+test('a line removed while the model was answering does not come back', async () => {
+  const server = fakeServer({ row: rowHolding(withLines('One.', 'Two.')) });
+  const model = stubModel(async () => {
+    // The person removes "Two." on the page while the request is in flight.
+    await changeMemory(server.deps, (content) => removeNoteLine(content, 'line-2'));
+    return '- One.\n- Two.';
+  });
+
+  await reviseNote({ ...server.deps, askModel: model.ask, newId }, CONVERSATION);
+
+  assert.deepEqual(server.stored().lines.map((l) => l.text), ['One.']);
+  assert.deepEqual(server.stored().removed, ['Two.']);
+});
+
+test('erased while the model was answering: the revision is thrown away', async () => {
+  const server = fakeServer({ row: rowHolding(withLines('One.')) });
+  const model = stubModel(async () => {
+    await changeMemory(server.deps, () => eraseEverything('2026-12-23T12:00:00.000Z'));
+    return '- One.\n- Two.';
+  });
+
+  assert.equal(await reviseNote({ ...server.deps, askModel: model.ask, newId }, CONVERSATION), 'skipped');
+  assert.deepEqual(server.stored().lines, []);
+});
+
+test('applyRevision keeps the note within its limit', () => {
+  const revised = Array.from({ length: 9 }, (_, i) => `Line ${i + 1}.`);
+  const next = applyRevision(emptyMemory(), emptyMemory(), revised, null, newId);
+  assert.equal(next.lines.length, MAX_NOTE_LINES);
+});
+
+// ---------------------------------------------------------------------------
+// Catching up after the app was closed
+// ---------------------------------------------------------------------------
+
+test('catching up picks the newest saved conversation the note has not taken in', () => {
+  const older = { savedAt: '2026-12-20T10:00:00.000Z' };
+  const newer = { savedAt: '2026-12-22T10:00:00.000Z' };
+  assert.equal(pickConversationToCatchUp([older, newer], null), newer);
+  assert.equal(pickConversationToCatchUp([newer, older], '2026-12-21T00:00:00.000Z'), newer);
+  assert.equal(pickConversationToCatchUp([older, newer], '2026-12-22T10:00:00.000Z'), null);
+  assert.equal(pickConversationToCatchUp([{ savedAt: 'nonsense' }, {}], null), null);
+});
+
+test('after erase everything, conversations saved before the erase are not read again', () => {
+  const erased = eraseEverything('2026-12-23T12:00:00.000Z');
+  assert.equal(pickConversationToCatchUp([{ savedAt: '2026-12-23T11:00:00.000Z' }], erased.revisedThrough), null);
+});
+
+// ---------------------------------------------------------------------------
+// Traditions and voices that have landed
+// ---------------------------------------------------------------------------
+
+const chose = (tradition, thinker, day) => ({ tradition, thinker, created_at: `2026-12-${String(day).padStart(2, '0')}T09:00:00.000Z` });
+
+test('a voice chosen once is not yet worth a line', () => {
+  assert.deepEqual(deriveVoiceLines([chose('stoicism', 'Seneca', 1)], emptyMemory()), []);
+  assert.deepEqual(deriveVoiceLines([chose('stoicism', 'Seneca', 1), chose('buddhism', 'Dogen', 2)], emptyMemory()), []);
+});
+
+test('entries with no chosen voice, or an unknown tradition, do not count', () => {
+  const entries = [chose(null, null, 1), chose(null, null, 2), chose('astrology', 'Someone', 3), chose('astrology', 'Someone', 4)];
+  assert.deepEqual(deriveVoiceLines(entries, emptyMemory()), []);
+});
+
+test('the tradition chosen most often gets a line, with a thinker chosen more than once', () => {
+  const entries = [
+    chose('stoicism', 'Seneca', 1),
+    chose('stoicism', 'Seneca', 2),
+    chose('stoicism', 'Marcus Aurelius', 3),
+    chose('buddhism', 'Dogen', 4),
+    chose('buddhism', 'Thich Nhat Hanh', 5),
+    chose('taoism', 'Laozi', 6),
+  ];
+  assert.deepEqual(deriveVoiceLines(entries, emptyMemory()).map((line) => line.text), [
+    "Stoic voices are the ones you've chosen most often, Seneca especially.",
+    "You've also chosen Buddhist voices more than once.",
+  ]);
+});
+
+test('no thinker is named unless one was chosen more than once', () => {
+  const entries = [chose('sufism', 'Rumi', 1), chose('sufism', 'Hafiz', 2)];
+  assert.deepEqual(deriveVoiceLines(entries, emptyMemory()).map((line) => line.text), [
+    "Sufi voices are the ones you've chosen most often.",
+  ]);
+});
+
+test('two traditions level at the top share one line', () => {
+  const entries = [chose('judaism', 'Hillel', 1), chose('judaism', 'Heschel', 2), chose('christianity', 'Julian of Norwich', 3), chose('christianity', 'Merton', 4)];
+  const lines = deriveVoiceLines(entries, emptyMemory());
+  assert.deepEqual(lines.map((line) => line.text), ["You've chosen Christian and Jewish voices more than once."]);
+  assert.deepEqual(lines[0].traditions, ['christianity', 'judaism']);
+});
+
+test('a removed voice line stays removed until that tradition is chosen afresh', () => {
+  const entries = [chose('stoicism', 'Seneca', 1), chose('stoicism', 'Seneca', 2), chose('buddhism', 'Dogen', 3), chose('buddhism', 'Dogen', 4)];
+  const [line] = deriveVoiceLines([...entries, chose('stoicism', 'Epictetus', 5)], emptyMemory());
+  assert.deepEqual(line.traditions, ['stoicism']);
+
+  const cleared = removeVoiceLine(emptyMemory(), line.traditions, '2026-12-10T00:00:00.000Z');
+  assert.deepEqual(deriveVoiceLines([...entries, chose('stoicism', 'Epictetus', 5)], cleared).map((l) => l.text), [
+    "Buddhist voices are the ones you've chosen most often, Dogen especially.",
+  ]);
+
+  // One later choice is not enough to bring it back; two are.
+  const later = [...entries, chose('stoicism', 'Epictetus', 11)];
+  assert.equal(deriveVoiceLines(later, cleared).length, 1);
+  const twoLater = [...later, chose('stoicism', 'Epictetus', 12), chose('stoicism', 'Epictetus', 13)];
+  assert.equal(deriveVoiceLines(twoLater, cleared)[0].text, "Stoic voices are the ones you've chosen most often, Epictetus especially.");
+});
+
+// ---------------------------------------------------------------------------
+// Giving memory to the companion
+// ---------------------------------------------------------------------------
+
+test('with nothing remembered there is nothing to give, so no mention is shown', () => {
+  assert.equal(buildMemoryPromptSection([], []), null);
+  assert.equal(buildMemoryPromptSection(['  '], []), null);
+});
+
+test('what is given to the companion holds the lines and how to hold them', () => {
+  const section = buildMemoryPromptSection(['Work has felt heavy.'], ["Stoic voices are the ones you've chosen most often."]);
+  assert.match(section, /- Work has felt heavy\./);
+  assert.match(section, /- Stoic voices are the ones you've chosen most often\./);
+  for (const rule of [/Hold it lightly/, /Never recite the note/, /Never presume/, /no authority and no special insight/, /What Pania remembers/]) {
+    assert.match(section, rule);
+  }
+});
+
+test('only the part that exists is given', () => {
+  const voicesOnly = buildMemoryPromptSection([], ['A voice line.']);
+  assert.doesNotMatch(voicesOnly, /seemed to be carrying/);
+  assert.match(voicesOnly, /Voices they have chosen before/);
+});
