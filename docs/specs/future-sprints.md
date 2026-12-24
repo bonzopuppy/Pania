@@ -37,6 +37,15 @@ The companion draws on past entries: recurring themes, what the person was carry
 - Decided by David on 2026-12-24: the rest of the stage goes out in four builds, each grouped around one thing to judge on a phone, not one build per change.
   - Build 15, cleanup: the removed line in conversation, entries filed under the right day, the profile page jump, and any wording changes on the screens for a phone that cannot read old entries.
   - Build 16, the companion uses what it remembers: it learns which traditions a person prefers, shapes what it offers from their history, and adapts how deep its questions go. No new screens. Judged over about a week of real use, so it goes out early.
+    - Scope decided by David on 2026-12-24:
+      - The note reaches the whole conversation, not only the replies after the voices. The opening question may recognise a returning theme, once, as a question the person can wave away.
+      - The note may also keep the questions and subjects a person likes to explore, and, unseen, when each line first and last came up.
+      - The companion leans a little toward traditions the person has chosen before and names a saying as that tradition's. The step that shows four voices stays as it is and stays varied; replacing it is held for later.
+      - The four voices are introduced in the companion's own words, following what the person just said, so they arrive in the flow of the conversation.
+      - "Deeper" means closer to the person's own words. Never more questions, never a longer conversation, never interpretation. Judged inside the conversation only.
+      - The What Pania remembers page says when the note was last looked over and whether anything was added (Figma: "Memory last looked over: options", option C).
+      - No change to the live database.
+    - Also in this build: copy a saved conversation by long press (PAN-70) and the profile page that never jumps (PAN-67).
   - Build 17, the privacy promises, built while build 16 is in use: data export, the Privacy Pledge page, the check that deleting an account removes everything, and the fix for two phones each making a key for a new account. Needs David's pledge wording and a change to the live database.
   - Build 18, the visible features: longer sessions with follow-up questions, summaries across entries over time, and reflection history and patterns. Needs Figma designs from David; option drafts are prepared while builds 16 and 17 are in progress.
 - Open, raised by Claude on 2026-12-24: "insights" and "patterns" may conflict with the principle that Pania claims no special insight into the person. David rules on this before any design. Build 18 is also about as large as the other three together and may become its own stage.
