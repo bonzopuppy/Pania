@@ -30,6 +30,7 @@ const JournalsColors = {
 };
 import { getUserId } from '@/services/storage';
 import { getJournalEntries, deleteJournalEntry, getTraditionsPerDay, JournalEntry } from '@/services/journal';
+import { localDayKey } from '@/services/dayKey';
 import SignupModal from '@/components/SignupModal';
 import { CalendarStrip, JournalEntryCard } from '@/components/journals';
 
@@ -189,7 +190,7 @@ export default function JournalsScreen() {
   const entriesPerDay = useMemo(() => {
     const map: Record<string, number> = {};
     entries.forEach((entry) => {
-      const dateKey = new Date(entry.created_at).toISOString().split('T')[0];
+      const dateKey = localDayKey(entry.created_at);
       map[dateKey] = (map[dateKey] || 0) + 1;
     });
     return map;
@@ -202,9 +203,9 @@ export default function JournalsScreen() {
 
   // Filter entries by selected date
   const filteredEntries = useMemo(() => {
-    const selectedDateKey = selectedDate.toISOString().split('T')[0];
+    const selectedDateKey = localDayKey(selectedDate);
     return entries.filter((entry) => {
-      const entryDateKey = new Date(entry.created_at).toISOString().split('T')[0];
+      const entryDateKey = localDayKey(entry.created_at);
       return entryDateKey === selectedDateKey;
     });
   }, [entries, selectedDate]);

@@ -2,6 +2,7 @@ import { supabase, JournalEntry } from './supabase';
 import { Passage } from './ai';
 import { encryptField, decryptField, getEncryptionKeyState, EncryptionKeyState } from './encryption';
 import { decryptEntryWith } from './entryDecryption';
+import { localDayKey } from './dayKey';
 
 export type { JournalEntry };
 
@@ -311,7 +312,7 @@ export async function deleteJournalEntry(id: string): Promise<{ error: Error | n
 export function getTraditionsPerDay(entries: JournalEntry[]): Record<string, string[]> {
   const map: Record<string, string[]> = {};
   entries.forEach((entry) => {
-    const dateKey = new Date(entry.created_at).toISOString().split('T')[0];
+    const dateKey = localDayKey(entry.created_at);
     if (!map[dateKey]) map[dateKey] = [];
     if (entry.tradition && !map[dateKey].includes(entry.tradition)) {
       map[dateKey].push(entry.tradition);
