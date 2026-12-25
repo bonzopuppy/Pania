@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
 import { setUserId, clearUserId, getUserName, getUserId, setUserName, setOnboarded, clearOnboarding } from './storage';
 import { clearEncryptionKeyCache, deleteEncryptionKey } from './encryption';
-import { deleteMemoryRow } from './memory';
+import { AccountDeletionResult, runAccountDeletion } from './accountDeletion';
 import * as WebBrowser from 'expo-web-browser';
 import { makeRedirectUri } from 'expo-auth-session';
 import * as Linking from 'expo-linking';
@@ -390,50 +390,36 @@ export async function signInWithOAuth(provider: OAuthProvider): Promise<{ user: 
 /**
  * Delete user account and all associated data
  * This is required for App Store compliance
+ *
+ * The server deletes everything in one step (sign-in, profile, journal
+ * entries, remembered note, key marker, tradition preferences). Only once it
+ * confirms is anything removed from this device. If it fails, nothing here is
+ * touched, the encryption key least of all, and the person stays signed in.
+ * The ordering lives in services/accountDeletion.ts, where it is tested.
+ *
+ * `error` is set only when the account was not deleted. `keyRemoved` is false
+ * if the account is gone but this device's key could not be removed.
  */
-export async function deleteAccount(): Promise<{ error: Error | null }> {
-  try {
-    const userId = await getUserId();
-
-    if (!userId) {
-      return { error: new Error('No user logged in') };
-    }
-
-    // Delete user's journal entries
-    const { error: journalError } = await supabase
-      .from('journal_entries')
-      .delete()
-      .eq('user_id', userId);
-
-    if (journalError) {
-      console.error('Failed to delete journal entries:', journalError);
-    }
-
-    // Delete what Pania remembers (ciphertext only; see services/memory.ts)
-    await deleteMemoryRow(userId);
-
-    // Delete user's profile
-    const { error: profileError } = await supabase
-      .from('profiles')
-      .delete()
-      .eq('id', userId);
-
-    if (profileError) {
-      console.error('Failed to delete profile:', profileError);
-    }
-
-    // Delete this account's encryption key, including the copy in iCloud
-    // Keychain (makes encrypted data unrecoverable)
-    await deleteEncryptionKey(userId);
-
-    // Sign out and clear local data
-    await supabase.auth.signOut();
-    await clearUserId();
-    await clearOnboarding();
-
-    return { error: null };
-  } catch (error) {
-    console.error('Delete account exception:', error);
-    return { error: error as Error };
-  }
+export async function deleteAccount(): Promise<AccountDeletionResult> {
+  return runAccountDeletion({
+    // The id the server will act on: the verified sign-in, not a stored copy.
+    getUserId: async () => {
+      const { data, error } = await supabase.auth.getSession();
+      if (error) throw error;
+      return data.session?.user.id ?? null;
+    },
+    deleteOnServer: async () => {
+      const { error } = await supabase.rpc('delete_own_account');
+      return { error: error ? new Error(error.message) : null };
+    },
+    // Also removes the copy in iCloud Keychain and any start-fresh keys
+    deleteEncryptionKey,
+    // The server session went with the account; just forget it on this device
+    signOutLocally: () => supabase.auth.signOut({ scope: 'local' }),
+    clearLocalData: async () => {
+      await clearUserId();
+      await clearOnboarding();
+    },
+    logError: (message, error) => console.error(message, error),
+  });
 }

@@ -45,8 +45,11 @@ Your journal is yours. We can't read it, we don't sell it, and AI doesn't train 
 - Claude never sees who you are — only what you're reflecting on.
 
 ### Account Deletion
-- Deleting your account destroys the encryption key, including the copy in iCloud Keychain on iPhone, making all encrypted data permanently unrecoverable.
-- All journal entries and profile data are deleted from Supabase.
+- "Delete account" asks our server first. One server action (PAN-69) removes the person's sign-in and, with it, their profile (name and email), journal entries, what Pania remembers, the key marker and their tradition preferences. It is all-or-nothing: either everything goes or nothing does. It can only ever act on the account of the person who is signed in.
+- If the server cannot be reached or reports a problem, nothing is removed, on the server or on the phone. The encryption key is kept, the person stays signed in, and the app says the deletion failed so they can try again. (Deleting the key first would leave entries on the server that nobody could ever open.)
+- Only after the server confirms does the app remove the encryption key, including the copy in iCloud Keychain on iPhone and any "start fresh" keys, then forget the sign-in on the phone and clear the stored user id, name and onboarding flags.
+- If one of those clean-up steps on the phone fails after the server has confirmed, the account is still deleted and the app says so. The failure is logged. A key left behind this way opens nothing, because the entries it protected are gone.
+- Not yet tried on a real iPhone (as of 2026-12-25); the ordering is covered by automated tests.
 
 ---
 
