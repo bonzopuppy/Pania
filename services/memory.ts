@@ -24,11 +24,13 @@ import {
   deriveVoiceLines,
   eraseEverything,
   pickConversationToCatchUp,
+  prepareOpening,
   readMemory,
   removeNoteLine,
   removeVoiceLine,
   reviseNote,
   setMemoryPaused,
+  usableOpening,
 } from './memoryRules';
 import { supabase } from './supabase';
 
@@ -178,9 +180,36 @@ export function reviseNoteAfterConversation(
   const transcript = buildCompanionTranscript(conversation.messages);
   // Waiting for the model is not done "in turn": the page stays usable
   // meanwhile. Only the final save takes its turn.
-  return reviseNote({ ...deps, askModel, newId, inTurn }, { transcript, savedAt: conversation.savedAt }).catch(
-    () => 'failed' as const
-  );
+  return reviseNote({ ...deps, askModel, newId, inTurn }, { transcript, savedAt: conversation.savedAt })
+    .catch(() => 'failed' as const)
+    .then((outcome) => {
+      // Then write the opening for next time from the note as it now stands
+      // (PAN-73). Not waited for; it checks for itself whether it may run.
+      if (outcome !== 'failed') void prepareNextOpening(askModel);
+      return outcome;
+    });
+}
+
+/**
+ * What the greeting screen may show in place of its fixed words, or null to
+ * show the fixed words: nothing prepared, remembering paused, no key on this
+ * phone, memory unreachable, or the note has changed since it was written.
+ */
+export async function loadPreparedOpening(): Promise<{ question: string; starters: string[] } | null> {
+  const state = await loadMemory();
+  if (state.status !== 'ready' || state.paused) return null;
+  return usableOpening(state.content, new Date());
+}
+
+/**
+ * Write the opening for the next time the app is opened. Background work:
+ * never throws. With `onlyIfMissing`, one that can still be shown is kept.
+ */
+export function prepareNextOpening(
+  askModel: (system: string, message: string) => Promise<string>,
+  options: { onlyIfMissing?: boolean } = {}
+) {
+  return prepareOpening({ ...deps, askModel, inTurn }, options).catch(() => 'failed' as const);
 }
 
 /**
@@ -199,7 +228,11 @@ export async function catchUpNote(
       .filter((entry) => !entry.unreadable && entry.conversation_data && typeof entry.conversation_data === 'object')
       .map((entry) => entry.conversation_data as { savedAt?: unknown; messages?: unknown });
     const behind = pickConversationToCatchUp(conversations, state.content.revisedThrough);
-    if (!behind || !Array.isArray(behind.messages)) return 'skipped';
+    if (!behind || !Array.isArray(behind.messages)) {
+      // The note is up to date. Make sure an opening is waiting for next time.
+      void prepareNextOpening(askModel, { onlyIfMissing: true });
+      return 'skipped';
+    }
     return await reviseNoteAfterConversation(
       { messages: behind.messages as TranscriptMessage[], savedAt: behind.savedAt },
       askModel

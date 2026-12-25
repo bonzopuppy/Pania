@@ -227,7 +227,7 @@ export default function ChatMessageList({
       return (
         <View key={message.id}>
           <ChatBubble message={message} userName={userName} belowGreeting={index === 0 ? notice : null} />
-          <PromptChips onSelect={onSelectPrompt} visible={showPromptChips} />
+          <PromptChips prompts={message.starters} onSelect={onSelectPrompt} visible={showPromptChips} />
         </View>
       );
     }

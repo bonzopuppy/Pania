@@ -4,7 +4,9 @@ import { JournalEntry, ConversationData, ConversationMessage } from '@/services/
 
 // Chat message types
 export type ChatMessage =
-  | { type: 'greeting'; text: string; id: string }
+  // `question` and `starters` are set only when the greeting was written from
+  // what Pania remembers (PAN-73). Without them the fixed words are shown.
+  | { type: 'greeting'; text: string; question?: string; starters?: string[]; id: string }
   | { type: 'user_input'; text: string; id: string }
   | { type: 'clarifying_question'; text: string; acknowledgment?: string; id: string }
   | { type: 'user_response'; text: string; id: string }
@@ -201,7 +203,7 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
         const id = `restored-${index}-${Date.now()}`;
         switch (msg.type) {
           case 'greeting':
-            return { type: 'greeting', text: msg.text, id };
+            return msg.question ? { type: 'greeting', text: msg.text, question: msg.question, id } : { type: 'greeting', text: msg.text, id };
           case 'user_input':
             return { type: 'user_input', text: msg.text, id };
           case 'clarifying_question':
@@ -259,7 +261,7 @@ function getGreeting(): string {
 interface ChatContextValue {
   state: ChatState;
   // Actions
-  addGreeting: (userName?: string | null) => void;
+  addGreeting: (userName?: string | null, opening?: { question: string; starters: string[] } | null) => void;
   submitUserInput: (text: string) => void;
   addClarifyingQuestion: (acknowledgment: string, question: string) => void;
   submitUserResponse: (text: string) => void;
@@ -295,12 +297,14 @@ const ChatContext = createContext<ChatContextValue | null>(null);
 export function ChatProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(chatReducer, initialState);
 
-  const addGreeting = useCallback((userName?: string | null) => {
+  const addGreeting = useCallback((userName?: string | null, opening?: { question: string; starters: string[] } | null) => {
     const greeting = getGreeting();
     const text = userName ? `${greeting}, ${userName}` : greeting;
     dispatch({
       type: 'ADD_MESSAGE',
-      message: { type: 'greeting', text, id: generateId() },
+      message: opening
+        ? { type: 'greeting', text, question: opening.question, starters: opening.starters, id: generateId() }
+        : { type: 'greeting', text, id: generateId() },
     });
     dispatch({ type: 'SET_STAGE', stage: 'awaiting_input' });
   }, []);
@@ -478,7 +482,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         const timestamp = new Date().toISOString();
         switch (msg.type) {
           case 'greeting':
-            return { type: 'greeting', text: msg.text, timestamp };
+            return msg.question ? { type: 'greeting', text: msg.text, question: msg.question, timestamp } : { type: 'greeting', text: msg.text, timestamp };
           case 'user_input':
             return { type: 'user_input', text: msg.text, timestamp };
           case 'clarifying_question':

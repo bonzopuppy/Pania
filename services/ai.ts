@@ -18,6 +18,7 @@ import {
   CLARIFY_SYSTEM_PROMPT,
   COMPANION_SYSTEM_PROMPT,
   WISDOM_SYSTEM_PROMPT,
+  buildClarifyMessage,
   withMemory,
 } from './prompts';
 
@@ -274,12 +275,18 @@ class AIService {
    * @param memory what Pania remembers, written for this step (see
    *   buildMemoryPromptSection, use 'opening'). Leave out when nothing is to
    *   be used; the instructions are then exactly as they were without memory.
+   * @param greetingQuestion the greeting's question when it was written from
+   *   what Pania remembers; leave out for the fixed greeting.
    */
-  async getClarifyingQuestion(userInput: string, memory?: string | null): Promise<ClarifyResponse> {
+  async getClarifyingQuestion(
+    userInput: string,
+    memory?: string | null,
+    greetingQuestion?: string | null
+  ): Promise<ClarifyResponse> {
     const safeInput = await this.anonymizeText(userInput);
     const safeMemory = memory ? await this.anonymizeText(memory) : null;
     const response = await withTimeout(TIMEOUT_MS.clarify, (signal) =>
-      this.callClaudeStreaming(withMemory(CLARIFY_SYSTEM_PROMPT, safeMemory), `The user shared: "${safeInput}"`, {
+      this.callClaudeStreaming(withMemory(CLARIFY_SYSTEM_PROMPT, safeMemory), buildClarifyMessage(safeInput, greetingQuestion), {
         max_tokens: 1024,
         signal,
       })
@@ -368,6 +375,7 @@ ${shownThinkers.length ? `Thinkers already shown (do not bring a voice from any 
    * supplies the instructions and reads the answer). Goes through the same
    * proxy as everything else, with the same scrubbing of names and contact
    * details. Throws on any failure; the caller leaves the note as it was.
+   * Also used to write the opening for next time (PAN-73).
    */
   async askForMemoryNote(system: string, message: string): Promise<string> {
     const safeMessage = await this.anonymizeText(message);

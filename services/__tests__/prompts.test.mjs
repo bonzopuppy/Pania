@@ -104,3 +104,24 @@ test('the rules that were not to move have not moved', () => {
   assert.match(COMPANION_SYSTEM_PROMPT, /A counselor, never a guru/);
   assert.match(COMPANION_SYSTEM_PROMPT, /this is more than a journaling companion can hold/);
 });
+
+test('a greeting written from memory is read back to the opening step and the companion; the fixed one is not', async () => {
+  const { buildClarifyMessage } = await import('../prompts.ts');
+  assert.equal(buildClarifyMessage('Long day.'), 'The user shared: "Long day."');
+  assert.equal(buildClarifyMessage('Long day.', '  '), 'The user shared: "Long day."');
+  const told = buildClarifyMessage('Yes, still.', 'Is work still feeling heavy, or is something else here today?');
+  assert.match(told, /^Today's greeting, shown before they wrote anything, asked: "Is work still feeling heavy/);
+  assert.match(told, /The user shared: "Yes, still\."$/);
+
+  const fixed = buildCompanionTranscript([{ type: 'greeting', text: 'Hi, Sam' }, { type: 'user_input', text: 'Long day.' }]);
+  assert.doesNotMatch(fixed, /greeting/);
+  const personal = buildCompanionTranscript([
+    { type: 'greeting', text: 'Hi, Sam', question: 'Is work still feeling heavy, or is something else here today?' },
+    { type: 'user_input', text: 'Yes, still.' },
+  ]);
+  assert.match(personal, /^Companion \(greeting, before the person had written anything\): Is work still feeling heavy/);
+  assert.doesNotMatch(personal, /Hi, Sam/);
+
+  const section = buildMemoryPromptSection(['Work has felt heavy.'], [], { use: 'opening' });
+  assert.match(section, /today's greeting already wondered about something from the note, that was the one time/);
+});

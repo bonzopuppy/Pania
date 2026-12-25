@@ -6,6 +6,12 @@ import {
   EMPTY_NOTE_MARKER,
   MAX_NOTE_LINES,
   NOTE_REVISION_SYSTEM_PROMPT,
+  OPENING_SYSTEM_PROMPT,
+  buildOpeningMessage,
+  noteBasis,
+  parseOpening,
+  prepareOpening,
+  usableOpening,
   applyRevision,
   buildMemoryPromptSection,
   buildNoteRevisionMessage,
@@ -779,4 +785,143 @@ test('the page says when the note was last looked over, on the device clock', ()
   );
   // With the device's own formatting it still reads as a sentence.
   assert.match(describeLookedOver({ at: at(24, 15, 40), outcome: 'nothing' }, now), /^Last looked over today at .*40.*\. Nothing new was added\.$/);
+});
+
+// ---------------------------------------------------------------------------
+// The prepared opening (PAN-73)
+// ---------------------------------------------------------------------------
+
+const GOOD_OPENING = `QUESTION: Is work still feeling heavy, or is something else here today?
+STARTER: More about work...
+STARTER: Something happened today...
+STARTER: I'm grateful for...
+STARTER: Something new is on my mind...`;
+const OPENING_NOW = '2026-12-25T18:00:00.000Z';
+const preparing = (server, answer, extra = {}) =>
+  prepareOpening({ ...server.deps, askModel: stubModel(answer).ask, now: () => OPENING_NOW, ...extra });
+
+test('an opening is written from the note and stored inside the same encrypted document', async () => {
+  const server = fakeServer({ row: rowHolding(withLines('Work has felt heavy.')) });
+  assert.equal(await preparing(server, GOOD_OPENING), 'prepared');
+  const stored = server.stored();
+  assert.equal(stored.opening.question, 'Is work still feeling heavy, or is something else here today?');
+  assert.equal(stored.opening.starters.length, 4);
+  assert.deepEqual(stored.lines.map((line) => line.text), ['Work has felt heavy.']);
+  assert.deepEqual(usableOpening(stored, new Date(OPENING_NOW)), {
+    question: stored.opening.question,
+    starters: stored.opening.starters,
+  });
+});
+
+test('no opening is written for a new person, when paused, or on a phone without the key', async () => {
+  for (const server of [
+    fakeServer(),
+    fakeServer({ row: rowHolding(emptyMemory()) }),
+    fakeServer({ row: rowHolding(withLines('Work has felt heavy.'), { paused: true }) }),
+    fakeServer({ row: rowHolding(withLines('Work has felt heavy.')), keyState: 'key-missing' }),
+    fakeServer({ row: rowHolding(withLines('Work has felt heavy.'), { key: 'key-B' }) }),
+  ]) {
+    const model = stubModel(GOOD_OPENING);
+    assert.equal(await prepareOpening({ ...server.deps, askModel: model.ask }), 'skipped');
+    assert.equal(model.calls.length, 0);
+    assert.equal(server.writes, 0);
+  }
+});
+
+test('an opening stops being used once the note changes, a line is removed, everything is erased, or it is old', async () => {
+  const server = fakeServer({ row: rowHolding(withLines('Work has felt heavy.', 'You have wondered about rest.')) });
+  await preparing(server, GOOD_OPENING);
+  const stored = server.stored();
+  const now = new Date(OPENING_NOW);
+  assert.ok(usableOpening(stored, now));
+
+  assert.equal(removeNoteLine(stored, 'line-1').opening, null);
+  assert.equal(usableOpening(eraseEverything(OPENING_NOW), now), null);
+  const revised = applyRevision(stored, stored, ['Work has felt heavy.', 'Something new.'], OPENING_NOW, () => 'new-id');
+  assert.equal(usableOpening(revised, now), null);
+  const unchanged = applyRevision(stored, stored, ['You have wondered about rest.', 'Work has felt heavy.'], OPENING_NOW, () => 'new-id');
+  assert.ok(usableOpening(unchanged, now), 'the same note in another order still counts');
+  assert.equal(usableOpening(stored, new Date('2027-02-01T00:00:00.000Z')), null);
+});
+
+test('a muddled, overlong or self-pointing answer leaves the fixed greeting in place', async () => {
+  const bad = [
+    'Here you go!',
+    GOOD_OPENING.replace('STARTER: I\'m grateful for...\n', ''),
+    GOOD_OPENING.replace('or is something else here today?', 'or not.'),
+    GOOD_OPENING.replace('Is work still feeling heavy', 'I remember you told me work felt heavy; is it still'),
+    GOOD_OPENING.replace('More about work...', 'More about work'),
+    GOOD_OPENING.replace('More about work...', 'I want to say a great deal more about work...'),
+    GOOD_OPENING.replace('More about work...', 'Something happened today...'),
+    `QUESTION: ${'Is this long '.repeat(10)}?\n${GOOD_OPENING.split('\n').slice(1).join('\n')}`,
+  ];
+  for (const answer of bad) {
+    assert.throws(() => parseOpening(answer), `should refuse: ${answer.slice(0, 40)}`);
+    const server = fakeServer({ row: rowHolding(withLines('Work has felt heavy.')) });
+    assert.equal(await preparing(server, answer), 'failed');
+    assert.equal(server.stored().opening, null);
+  }
+  assert.equal(parseOpening('NOTHING'), null);
+  assert.deepEqual(parseOpening(GOOD_OPENING.replace('More about work...', '"More about work\u2026"')).starters[0], 'More about work...');
+});
+
+test('an opening is dropped if the person pauses, erases or changes the note while it is being written', async () => {
+  const meanwhile = [
+    (server) => { server.row = { ...server.row, paused: true }; },
+    (server) => { server.row = rowHolding(eraseEverything(OPENING_NOW)); },
+    (server) => { server.row = rowHolding(withLines('Something else entirely.')); },
+  ];
+  for (const happen of meanwhile) {
+    const server = fakeServer({ row: rowHolding(withLines('Work has felt heavy.')) });
+    const askModel = async () => {
+      happen(server);
+      return GOOD_OPENING;
+    };
+    assert.equal(await prepareOpening({ ...server.deps, askModel, now: () => OPENING_NOW }), 'skipped');
+    assert.equal(server.writes, 0);
+  }
+});
+
+test('with onlyIfMissing, a usable opening is kept; otherwise a new one is asked for and told the last question', async () => {
+  const server = fakeServer({ row: rowHolding(withLines('Work has felt heavy.')) });
+  await preparing(server, GOOD_OPENING);
+  const model = stubModel(GOOD_OPENING.replace('Is work still feeling heavy', 'Has work eased at all'));
+  assert.equal(await prepareOpening({ ...server.deps, askModel: model.ask, now: () => OPENING_NOW }, { onlyIfMissing: true }), 'skipped');
+  assert.equal(model.calls.length, 0);
+  assert.equal(await prepareOpening({ ...server.deps, askModel: model.ask, now: () => OPENING_NOW }), 'prepared');
+  assert.match(model.calls[0].message, /write a different one\): "Is work still feeling heavy/);
+  assert.match(server.stored().opening.question, /^Has work eased/);
+});
+
+test('the opening is asked for as an invitation: one thing at most, a door left open, no claim to know the person', () => {
+  for (const phrase of [
+    'a counselor, never a guru',
+    'ONE thing from the note',
+    'leave the door open to anything else',
+    'Never claim to know them',
+    'no mention of a note or of memory',
+    'At least two stay open to anything at all',
+    'never a feeling the person has not stated',
+    'Write nothing that depends on the day',
+  ]) {
+    assert.ok(OPENING_SYSTEM_PROMPT.includes(phrase), phrase);
+  }
+  const message = buildOpeningMessage(
+    [{ id: 'a', text: 'Work has felt heavy.', lastAt: '2026-12-20T00:00:00.000Z' }, { id: 'b', text: 'You have wondered about rest.' }],
+    null,
+    new Date(OPENING_NOW)
+  );
+  assert.match(message, /- Work has felt heavy\. \(last came up a few days ago\)/);
+  assert.match(message, /- You have wondered about rest\.\n/);
+  assert.doesNotMatch(message, /2026/);
+  assert.equal(noteBasis([{ text: 'Work has felt heavy.' }]), noteBasis([{ text: ' work has felt HEAVY ' }]));
+});
+
+test('a note saved before this build, with no opening, is read as it is', () => {
+  const old = { ...withLines('Work has felt heavy.') };
+  delete old.opening;
+  const read = parseMemoryContent(JSON.stringify(old));
+  assert.equal(read.opening, null);
+  assert.equal(read.lines.length, 1);
+  assert.equal(parseMemoryContent(JSON.stringify({ ...old, opening: { question: 'Hm?', starters: ['a...'] } })).opening, null);
 });
