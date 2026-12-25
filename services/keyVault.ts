@@ -9,18 +9,45 @@
  *  1. Each account has its own key, stored under a name that includes the
  *     user id. On iPhone that store is the iCloud-synced keychain.
  *  2. A key that already exists is never replaced.
- *  3. An account that already has encrypted entries never gets a brand-new
- *     key. If this device holds no key that opens those entries, the answer
- *     is "key-missing", not a fresh key.
+ *  3. An account that already has a key never gets a brand-new one. An
+ *     account "already has a key" when any one of these is on the server: its
+ *     key marker (see rule 6), an encrypted journal entry, or an encrypted
+ *     remembered note. If this device holds no key for such an account, the
+ *     answer is "key-missing", not a fresh key. If none of the three is found
+ *     but any of them could not be asked about, the answer is "unverified".
  *  4. The key from before per-account storage (the "legacy" key) is copied
- *     across only when it is shown to open this account's entries, and the
- *     copy is read back and compared before it is trusted.
+ *     across only when it is shown to open something of this account's (the
+ *     marker, an entry or the note), and the copy is read back and compared
+ *     before it is trusted.
  *  5. The one exception to rule 3 is a deliberate "start fresh"
  *     (startFreshKey), which the person asks for and confirms. It makes an
  *     additional key under a name of its own. It never writes to, replaces or
  *     removes the account's original key name, so the original key can still
  *     arrive from iCloud Keychain later without colliding with anything, and
- *     both keys are then held side by side.
+ *     both keys are then held side by side. Start fresh never writes or
+ *     touches the key marker.
+ *  6. A brand-new key is announced before it is kept. The server holds one
+ *     "key marker" row per account: a fixed test phrase encrypted with the
+ *     account's key (never the key). The row can be written once and never
+ *     changed, so the database lets exactly one phone go first. A phone
+ *     making a new key writes the marker FIRST and stores the key only when
+ *     the server says the marker is its own. A phone told "a marker already
+ *     exists" stores nothing and answers "key-missing": another phone made
+ *     the key, and iCloud Keychain will deliver it.
+ *  7. Accounts from before the marker get one from the first phone that holds
+ *     the account's original key (confirmKeyMarker). That is best effort and
+ *     never changes what resolveAccountKey answered.
+ *
+ * The one gap rule 6 leaves, on purpose: the marker is written, and then the
+ * key never reaches the keychain (the app is killed in that instant, or the
+ * keychain refuses the write). No phone then holds the key the marker
+ * announces, so the account answers "key-missing" on every phone, and the way
+ * out is the person-confirmed "start fresh". Nothing can be lost by it,
+ * because it can only happen to an account with nothing encrypted yet. The
+ * other order (key first, marker second) would bring back the fault this
+ * exists to remove: two phones each storing a different key under one
+ * keychain name, where iCloud silently keeps one. A lost answer from the
+ * server is covered: see `announceNewKey`.
  */
 
 /** A place keys are kept. `add` must never overwrite. */
@@ -36,11 +63,11 @@ export interface KeyStore {
 /**
  * Where an account stands on this device:
  * - `ready`: a key is available; reading and writing work.
- * - `key-missing`: the account has encrypted entries, and this device has no
- *   key that opens them. Nothing may be written until that changes. On iPhone
+ * - `key-missing`: the account already has a key (rule 3), and this device
+ *   does not hold it. Nothing may be written until that changes. On iPhone
  *   it can change by itself, when iCloud Keychain delivers the key.
  * - `unverified`: there is no key here and we could not ask the server whether
- *   the account has entries (offline, server error). Try again later.
+ *   the account already has one (offline, server error). Try again later.
  */
 export type KeyVaultResult =
   | {
@@ -73,7 +100,25 @@ export type KeyVaultDeps = {
    * account has no encrypted entries. Must throw when it cannot find out.
    */
   fetchEncryptedSample: () => Promise<string | null>;
-  /** True when the key opens the sample. */
+  /**
+   * The account's encrypted remembered note, or null when it has none. Must
+   * throw when it cannot find out.
+   */
+  fetchMemorySample: () => Promise<string | null>;
+  /**
+   * The account's key marker (ciphertext of the test phrase), or null when no
+   * marker has been written. Must throw when it cannot find out.
+   */
+  readKeyMarker: () => Promise<string | null>;
+  /**
+   * Writes the account's key marker, which can be done only once.
+   * `written`: this call wrote it. `exists`: there already was one, and
+   * nothing changed. Must throw on any other outcome.
+   */
+  writeKeyMarker: (checkEncrypted: string) => Promise<'written' | 'exists'>;
+  /** The test phrase encrypted with the key: what the marker holds. */
+  makeKeyCheck: (keyHex: string) => string;
+  /** True when the key opens the sample (an entry, the note or the marker). */
   canDecrypt: (keyHex: string, sample: string) => boolean;
   /** A new random 256-bit key as 64 hex characters. */
   generateKeyHex: () => string;
@@ -131,8 +176,60 @@ async function readFreshKeys(store: KeyStore, userId: string): Promise<string[]>
   return keys;
 }
 
+/**
+ * Everything on the server that shows the account already has a key: its
+ * marker, an encrypted entry, its encrypted note. The three are asked for
+ * together. `failures` says which of them could not be asked.
+ */
+async function findSignsOfAKey(
+  deps: Pick<KeyVaultDeps, 'readKeyMarker' | 'fetchEncryptedSample' | 'fetchMemorySample'>
+): Promise<{ samples: string[]; failures: string[] }> {
+  const asked = await Promise.allSettled([
+    // Wrapped so that a function that throws at once counts as "could not ask".
+    (async () => deps.readKeyMarker())(),
+    (async () => deps.fetchEncryptedSample())(),
+    (async () => deps.fetchMemorySample())(),
+  ]);
+  const what = ['the key marker', 'existing entries', 'the remembered note'];
+  const samples: string[] = [];
+  const failures: string[] = [];
+  asked.forEach((answer, index) => {
+    if (answer.status === 'rejected') failures.push(`${what[index]}: ${describe(answer.reason)}`);
+    else if (typeof answer.value === 'string' && answer.value.length > 0) samples.push(answer.value);
+  });
+  return { samples, failures };
+}
+
+/**
+ * Writes the marker for a key that has just been generated and is not stored
+ * anywhere yet. True only when the marker on the server is this key's own.
+ *
+ * One case needs care: the write reached the server but its answer was lost
+ * (the connection dropped). Storing nothing would leave a marker that no
+ * phone holds the key for. So after a failed write the marker is read back
+ * once, and if it is there and this very key opens it, the write is known to
+ * have been ours. If it cannot be read back, nothing is stored.
+ */
+async function announceNewKey(
+  deps: Pick<KeyVaultDeps, 'readKeyMarker' | 'writeKeyMarker' | 'makeKeyCheck' | 'canDecrypt'>,
+  keyHex: string
+): Promise<'ours' | 'someone-elses' | { failed: string }> {
+  try {
+    const answer = await deps.writeKeyMarker(deps.makeKeyCheck(keyHex));
+    return answer === 'written' ? 'ours' : 'someone-elses';
+  } catch (error) {
+    try {
+      const onServer = await deps.readKeyMarker();
+      if (onServer !== null && deps.canDecrypt(keyHex, onServer)) return 'ours';
+    } catch {
+      // Still cannot reach the server: fall through to "failed".
+    }
+    return { failed: describe(error) };
+  }
+}
+
 export async function resolveAccountKey(deps: KeyVaultDeps): Promise<KeyVaultResult> {
-  const { userId, accountStore, readLegacyKey, fetchEncryptedSample, canDecrypt, generateKeyHex } = deps;
+  const { userId, accountStore, readLegacyKey, canDecrypt, generateKeyHex } = deps;
   const name = accountKeyName(userId);
 
   // 1. The account already has its own key on this device: use it.
@@ -157,27 +254,41 @@ export async function resolveAccountKey(deps: KeyVaultDeps): Promise<KeyVaultRes
   }
 
   // 2. No key of its own. Before doing anything else, find out whether the
-  //    account already has encrypted entries.
-  let sample: string | null;
-  try {
-    sample = await fetchEncryptedSample();
-  } catch (error) {
-    return { state: 'unverified', reason: `Could not check for existing entries: ${describe(error)}` };
-  }
+  //    account already has a key somewhere: a marker, an encrypted entry or
+  //    an encrypted note.
+  const { samples, failures } = await findSignsOfAKey(deps);
 
   try {
-    if (sample === null) {
-      // 3. Nothing encrypted yet, so a new key cannot strand anything.
-      const confirmed = await storeAndConfirm(accountStore, name, generateKeyHex());
+    if (samples.length === 0) {
+      if (failures.length > 0) {
+        // Nothing found, but not everything could be asked. Make nothing.
+        return { state: 'unverified', reason: `Could not check for ${failures.join('; ')}` };
+      }
+
+      // 3. The account has no key yet. Announce the new key on the server
+      //    first; keep it only if the announcement is ours (rule 6).
+      const candidate = generateKeyHex();
+      const announced = await announceNewKey(deps, candidate);
+      if (announced === 'someone-elses') {
+        // Another phone made the account's key a moment ago. Wait for it.
+        return { state: 'key-missing' };
+      }
+      if (announced !== 'ours') {
+        return { state: 'unverified', reason: `Could not write the key marker: ${announced.failed}` };
+      }
+      const confirmed = await storeAndConfirm(accountStore, name, candidate);
       if (!confirmed) {
+        // The gap described at the top of this file: the marker is written
+        // and the key is not kept. From here the account is "key-missing".
         return { state: 'unverified', reason: 'The new key could not be read back after saving.' };
       }
       return { state: 'ready', keyHex: confirmed.keyHex, origin: confirmed.ours ? 'created' : 'stored', otherKeys: [] };
     }
 
-    // 4. There are encrypted entries. Only a key that opens them will do.
+    // 4. The account already has a key. Only a key that opens something of
+    //    the account's will do.
     const legacy = await readLegacyKey();
-    if (isValidKeyHex(legacy) && canDecrypt(legacy, sample)) {
+    if (isValidKeyHex(legacy) && samples.some((sample) => canDecrypt(legacy, sample))) {
       const confirmed = await storeAndConfirm(accountStore, name, legacy);
       if (!confirmed) {
         // The legacy key is untouched, so nothing is lost; try again next time.
@@ -190,6 +301,55 @@ export async function resolveAccountKey(deps: KeyVaultDeps): Promise<KeyVaultRes
   }
 
   return { state: 'key-missing' };
+}
+
+/**
+ * How this device's key stands against the account's marker:
+ * - `not-applicable`: no key here, or only a start-fresh key. Nothing is done.
+ * - `matches`: a marker exists and this device's original key opens it.
+ * - `written`: there was no marker and this device has now written one.
+ * - `mismatch`: a marker exists and this device's original key does NOT open
+ *   it. Two phones made different keys for this account before the marker
+ *   existed (or an older version of the app did so since). Nothing is changed
+ *   for this device; this value only makes the situation visible.
+ * - `unknown`: the server could not be asked. Try again another time.
+ */
+export type KeyMarkerStatus = 'not-applicable' | 'matches' | 'written' | 'mismatch' | 'unknown';
+
+/**
+ * Gives an account from before the marker its marker, and reports whether the
+ * key on this device is the one the marker announces (rule 7).
+ *
+ * Call it with what resolveAccountKey answered. It only ever acts for the
+ * account's ORIGINAL key (stored, migrated or created), never for a
+ * start-fresh key: a start-fresh key is not the account's key, and announcing
+ * it would tell other phones to wait for a key that is not the one their
+ * entries need.
+ *
+ * Best effort. It never throws, never stores or removes a key, and its answer
+ * must not be used to change the state the person is in.
+ */
+export async function confirmKeyMarker(
+  deps: Pick<KeyVaultDeps, 'readKeyMarker' | 'writeKeyMarker' | 'makeKeyCheck' | 'canDecrypt'>,
+  resolved: KeyVaultResult
+): Promise<KeyMarkerStatus> {
+  if (resolved.state !== 'ready' || resolved.origin === 'fresh') return 'not-applicable';
+  // A key made just now wrote its marker before it was stored.
+  if (resolved.origin === 'created') return 'written';
+
+  const { keyHex } = resolved;
+  try {
+    let marker = await deps.readKeyMarker();
+    if (marker === null) {
+      if ((await deps.writeKeyMarker(deps.makeKeyCheck(keyHex))) === 'written') return 'written';
+      // Another phone wrote one between our look and our write.
+      marker = await deps.readKeyMarker();
+      if (marker === null) return 'unknown';
+    }
+    return deps.canDecrypt(keyHex, marker) ? 'matches' : 'mismatch';
+  } catch {
+    return 'unknown';
+  }
 }
 
 /**

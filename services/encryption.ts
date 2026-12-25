@@ -21,7 +21,16 @@ import { Platform } from 'react-native';
 
 import PaniaKeyBackup from '@/modules/pania-key-backup';
 import { looksEncrypted } from './entryDecryption';
-import { accountKeyName, deleteAccountKey, KeyStore, KeyVaultResult, resolveAccountKey, startFreshKey } from './keyVault';
+import {
+  accountKeyName,
+  confirmKeyMarker,
+  deleteAccountKey,
+  KeyMarkerStatus,
+  KeyStore,
+  KeyVaultResult,
+  resolveAccountKey,
+  startFreshKey,
+} from './keyVault';
 import { supabase } from './supabase';
 
 export { looksEncrypted };
@@ -53,12 +62,12 @@ if (Platform.OS === 'ios' && !usesAccountKeys) {
 /**
  * Where the signed-in account stands with its encryption key on this device.
  * - `ready`: entries can be read and written.
- * - `key-missing`: the account has encrypted entries and this device has no
- *   key that opens them (for example a new iPhone before iCloud Keychain has
- *   delivered the key, or with iCloud Keychain turned off). Entries cannot be
- *   read and nothing new is saved. Asking again later may return `ready`.
+ * - `key-missing`: the account already has a key and this device does not
+ *   hold it (for example a new iPhone before iCloud Keychain has delivered
+ *   the key, or with iCloud Keychain turned off). Entries cannot be read and
+ *   nothing new is saved. Asking again later may return `ready`.
  * - `unverified`: no key here, and the server could not be reached to check
- *   whether the account has entries. Nothing is saved; ask again later.
+ *   whether the account already has one. Nothing is saved; ask again later.
  * - `signed-out`: nobody is signed in, so there is no account to hold a key.
  */
 export type EncryptionKeyState = 'ready' | 'key-missing' | 'unverified' | 'signed-out';
@@ -189,19 +198,73 @@ function storeWithKeyHidden(userId: string): KeyStore {
 
 function vaultDeps(userId: string) {
   const override = getDevKeyOverride();
+  const offline = async (): Promise<string | null> => {
+    throw new Error('Development override: pretending the server cannot be reached');
+  };
+  const pretendOffline = override === 'key-hidden-offline';
   return {
     userId,
     accountStore: override ? storeWithKeyHidden(userId) : iCloudKeychainStore,
     readLegacyKey: override ? async () => null : readLegacyKey,
-    fetchEncryptedSample:
-      override === 'key-hidden-offline'
-        ? async (): Promise<string | null> => {
-            throw new Error('Development override: pretending the server cannot be reached');
-          }
-        : () => fetchEncryptedSample(userId),
+    fetchEncryptedSample: pretendOffline ? offline : () => fetchEncryptedSample(userId),
+    fetchMemorySample: pretendOffline ? offline : () => fetchMemorySample(userId),
+    readKeyMarker: pretendOffline ? offline : () => readKeyMarker(userId),
+    // The marker can never be changed or removed once written, and with the
+    // key hidden no key could be kept to go with it. So a development
+    // override never writes one.
+    writeKeyMarker: override
+      ? async (): Promise<'written' | 'exists'> => {
+          throw new Error('Development override: the key marker is not written');
+        }
+      : (checkEncrypted: string) => writeKeyMarker(userId, checkEncrypted),
+    makeKeyCheck,
     canDecrypt,
     generateKeyHex: () => bytesToHex(randomBytes(32)),
   };
+}
+
+// --- Key marker ---
+
+/**
+ * How this device's key stood against the account's marker when it was last
+ * checked (see KeyMarkerStatus in keyVault.ts). Kept for this run of the app
+ * only. `mismatch` means two phones hold different keys for the account;
+ * nothing is done about it here beyond making it visible.
+ */
+const keyMarkerStatus = new Map<string, KeyMarkerStatus>();
+
+/** For diagnostics: the marker status of the given account, if checked this run. */
+export function getKeyMarkerStatus(userId: string): KeyMarkerStatus | null {
+  return keyMarkerStatus.get(userId) ?? null;
+}
+
+/**
+ * Makes sure the account has its marker, in the background, at most once per
+ * run of the app for each account (a usable key is looked up once and then
+ * remembered, so this is not reached again until the app restarts or the
+ * person signs in again; an answer of "could not ask" is tried again then).
+ * Never throws and never changes the key state.
+ */
+function confirmKeyMarkerOnce(userId: string, result: KeyVaultResult): void {
+  if (getDevKeyOverride()) return;
+  const known = keyMarkerStatus.get(userId);
+  if (known && known !== 'unknown') return;
+  keyMarkerStatus.set(userId, 'unknown');
+  confirmKeyMarker(vaultDeps(userId), result)
+    .then((status) => {
+      if (status === 'not-applicable') {
+        keyMarkerStatus.delete(userId);
+        return;
+      }
+      keyMarkerStatus.set(userId, status);
+      if (status === 'mismatch') {
+        console.warn(
+          'Key marker mismatch: the key on this device is not the one the account announced. ' +
+            'Another device holds a different key for this account.'
+        );
+      }
+    })
+    .catch(() => undefined);
 }
 
 function toLookup(userId: string, result: KeyVaultResult): KeyLookup {
@@ -212,6 +275,7 @@ function toLookup(userId: string, result: KeyVaultResult): KeyLookup {
   const key = hexToBytes(result.keyHex);
   const readKeys = [key, ...result.otherKeys.map(hexToBytes)];
   cached = { owner: userId, key, readKeys };
+  confirmKeyMarkerOnce(userId, result);
   return { state: 'ready', key, readKeys };
 }
 
@@ -234,6 +298,58 @@ async function fetchEncryptedSample(userId: string): Promise<string | null> {
     if (typeof value === 'string' && looksEncrypted(value)) return value;
   }
   return null;
+}
+
+/**
+ * The account's encrypted remembered note, or null when it has none. Throws
+ * when the server cannot be asked. (Asked here directly: services/memory.ts
+ * depends on this file, not the other way round.)
+ */
+async function fetchMemorySample(userId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('companion_memory')
+    .select('memory_encrypted')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+
+  const value = (data as { memory_encrypted?: unknown } | null)?.memory_encrypted;
+  return typeof value === 'string' && looksEncrypted(value) ? value : null;
+}
+
+const KEY_MARKER_TABLE = 'account_key_marker';
+/** What the marker holds, encrypted. It says nothing about the person. */
+const KEY_CHECK_PHRASE = 'pania-key-check-v1';
+
+/** The account's key marker, or null when none is written. Throws when the server cannot be asked. */
+async function readKeyMarker(userId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from(KEY_MARKER_TABLE)
+    .select('check_encrypted')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+
+  const value = (data as { check_encrypted?: unknown } | null)?.check_encrypted;
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+/**
+ * Writes the account's marker. The table takes one row per account and
+ * allows no change to it, so a second write is refused by the database
+ * ("unique violation", code 23505): that is the answer `exists`.
+ */
+async function writeKeyMarker(userId: string, checkEncrypted: string): Promise<'written' | 'exists'> {
+  const { error } = await supabase.from(KEY_MARKER_TABLE).insert({ user_id: userId, check_encrypted: checkEncrypted });
+  if (!error) return 'written';
+  if (error.code === '23505') return 'exists';
+  throw new Error(error.message);
+}
+
+function makeKeyCheck(keyHex: string): string {
+  return encryptWithKey(hexToBytes(keyHex), KEY_CHECK_PHRASE);
 }
 
 function canDecrypt(keyHex: string, sample: string): boolean {
