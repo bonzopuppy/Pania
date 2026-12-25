@@ -135,7 +135,7 @@ export default function ChatBubble({ message, userName, belowGreeting }: ChatBub
               },
             ]}
           >
-            What's on your mind?
+            {message.question ?? "What's on your mind?"}
           </Text>
         </View>
       </View>
@@ -280,6 +280,8 @@ const styles = StyleSheet.create({
   questionText: {
     fontSize: Typography.reading.fontSize,
     lineHeight: 24,
+    // A question written from what Pania remembers can run to two lines.
+    flexShrink: 1,
   },
 
   // System messages (left-aligned, no background)

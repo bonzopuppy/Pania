@@ -18,6 +18,7 @@ import {
   NO_CONVERSATION_MEMORY,
   catchUpNote,
   loadMemoryForConversation,
+  loadPreparedOpening,
   reviseNoteAfterConversation,
 } from '@/services/memory';
 import { FALLBACK_VOICES_INTRO } from '@/services/prompts';
@@ -40,7 +41,7 @@ const FigmaColors = {
 // `memory` is what Pania remembers, written for that step, when there is any
 // to use (else null).
 type AiCall =
-  | { kind: 'clarify'; userInput: string; memory: string | null }
+  | { kind: 'clarify'; userInput: string; memory: string | null; greetingQuestion: string | null }
   | { kind: 'voices'; userInput: string; clarification: string; memory: string | null }
   // The companion's own words, from the conversation so far as text.
   | { kind: 'reply'; transcript: string; shownThinkers: string[]; memory: string | null };
@@ -57,6 +58,9 @@ const REPLY_SETTLE_TIMEOUT_MS = 4_000;
 
 // How long to wait for the "are the user's words stored?" check before giving up on it.
 const SAVE_CHECK_TIMEOUT_MS = 10_000;
+// How long the greeting waits for the opening prepared from what Pania
+// remembers before showing the fixed greeting instead.
+const PREPARED_OPENING_WAIT_MS = 1_500;
 
 const isTypedMessage = (m: { type: string }) => m.type === 'user_input' || m.type === 'user_response';
 
@@ -237,7 +241,12 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
         userInput: text,
         conversationData: {
           messages: [
-            { type: 'greeting', text: state.messages[0]?.type === 'greeting' ? (state.messages[0] as { text: string }).text : 'Hi', timestamp: new Date().toISOString() },
+            {
+              type: 'greeting',
+              text: state.messages[0]?.type === 'greeting' ? state.messages[0].text : 'Hi',
+              ...(state.messages[0]?.type === 'greeting' && state.messages[0].question ? { question: state.messages[0].question } : {}),
+              timestamp: new Date().toISOString(),
+            },
             { type: 'user_input', text, timestamp: new Date().toISOString() },
           ],
           stage: 'loading_clarify',
@@ -294,11 +303,23 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     });
   }, []);
 
-  // Initialize greeting only after userName is loaded (skip if restoring)
+  // Initialize greeting only after userName is loaded (skip if restoring).
+  // If an opening was prepared from what Pania remembers (PAN-73), the greeting
+  // carries its question and sentence starters; it was written after the last
+  // conversation, so this only reads it. Reading gets a short time limit: when
+  // it is slow, unreachable, paused or absent, the fixed greeting is shown.
   useEffect(() => {
-    if (userNameLoaded && state.messages.length === 0 && !restoreEntryId) {
-      addGreeting(userName);
-    }
+    if (!userNameLoaded || state.messages.length !== 0 || restoreEntryId) return;
+    let active = true;
+    Promise.race([
+      loadPreparedOpening().catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), PREPARED_OPENING_WAIT_MS)),
+    ]).then((opening) => {
+      if (active) addGreeting(userName, opening);
+    });
+    return () => {
+      active = false;
+    };
   }, [userNameLoaded, userName, state.messages.length, addGreeting, restoreEntryId]);
 
   // Restore from entry if restoreEntryId is provided
@@ -450,7 +471,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   const performAi = async (call: AiCall): Promise<() => void> => {
     switch (call.kind) {
       case 'clarify': {
-        const response = await aiService.getClarifyingQuestion(call.userInput, call.memory);
+        const response = await aiService.getClarifyingQuestion(call.userInput, call.memory, call.greetingQuestion);
         return () => addClarifyingQuestion(response.acknowledgment, response.question);
       }
       case 'voices': {
@@ -539,7 +560,13 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   // Handle stage transitions - API calls
   useEffect(() => {
     if (state.stage === 'loading_clarify') {
-      runAi({ kind: 'clarify', userInput: state.userInput, memory: memoryRef.current.opening });
+      const greeting = state.messages.find((message) => message.type === 'greeting');
+      runAi({
+        kind: 'clarify',
+        userInput: state.userInput,
+        memory: memoryRef.current.opening,
+        greetingQuestion: (greeting?.type === 'greeting' && greeting.question) || null,
+      });
     } else if (state.stage === 'loading_voices') {
       runAi({
         kind: 'voices',

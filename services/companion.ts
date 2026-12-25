@@ -23,7 +23,7 @@ const TRADITIONS: Passage['tradition'][] = [
 
 /** The parts of a chat message the transcript needs (live and saved messages both fit). */
 export type TranscriptMessage =
-  | { type: 'greeting' | 'voices_intro' | 'loading' | 'voices_declined'; text?: string }
+  | { type: 'greeting' | 'voices_intro' | 'loading' | 'voices_declined'; text?: string; question?: string }
   | { type: 'user_input' | 'user_response' | 'reflection_acknowledgment'; text: string }
   | { type: 'clarifying_question'; text: string; acknowledgment?: string }
   | { type: 'voice_cards'; voices: Passage[] }
@@ -116,8 +116,15 @@ export function buildCompanionTranscript(messages: TranscriptMessage[], cards: P
           lines.push(`Companion: ${message.text.trim()}`);
         }
         break;
+      case 'greeting':
+        // The fixed greeting says nothing. One written from what Pania
+        // remembers (PAN-73) is something the companion said, so it is read back.
+        if (message.question && message.question.trim()) {
+          lines.push(`Companion (greeting, before the person had written anything): ${message.question.trim()}`);
+        }
+        break;
       default:
-        // greeting, loading: nothing the model needs
+        // loading: nothing the model needs
         break;
     }
   }

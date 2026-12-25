@@ -18,6 +18,17 @@
  */
 export const FALLBACK_VOICES_INTRO = 'Here are some voices that might speak to your situation:';
 
+/**
+ * What the opening step is sent. When the greeting was written from what
+ * Pania remembers (PAN-73), it is told what the greeting asked, so an answer
+ * like "yes, still" makes sense to it and it does not ask the same thing twice.
+ */
+export function buildClarifyMessage(userInput: string, greetingQuestion?: string | null): string {
+  const shared = `The user shared: "${userInput}"`;
+  const asked = greetingQuestion?.trim();
+  return asked ? `Today's greeting, shown before they wrote anything, asked: "${asked}"\n\n${shared}` : shared;
+}
+
 export const CLARIFY_SYSTEM_PROMPT = `You are a thoughtful companion in a spiritual wisdom app called Pania. Your role is to help users explore what's on their mind before surfacing wisdom from various traditions.
 
 When a user shares something, you should:

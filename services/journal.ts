@@ -8,7 +8,7 @@ export type { JournalEntry };
 
 // Message types for conversation replay
 export type ConversationMessage =
-  | { type: 'greeting'; text: string; timestamp: string }
+  | { type: 'greeting'; text: string; question?: string; timestamp: string }
   | { type: 'user_input'; text: string; timestamp: string }
   | { type: 'clarifying_question'; text: string; acknowledgment?: string; timestamp: string }
   | { type: 'user_response'; text: string; timestamp: string }

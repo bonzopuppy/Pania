@@ -23,6 +23,13 @@
  *    The page shows this as one small line.
  * Notes written before this have none of these. They are read as they are.
  *
+ * Added 2026-12-25 (PAN-73, decided by David), again inside the same
+ * encrypted document with no change to the database:
+ *  - a prepared opening: one question and four sentence starters written from
+ *    the note after a conversation, so the next time the app is opened the
+ *    greeting can pick up what the person has been carrying. It is used only
+ *    while it still matches the note, and never when remembering is paused.
+ *
  * The rules it enforces:
  *  1. Everything personal is encrypted on the device before it is stored.
  *     The server holds ciphertext plus an on/paused flag and timestamps.
@@ -77,14 +84,25 @@ export type MemoryContent = {
   erasedAt: string | null;
   /** When the note was last looked over and what that did. Null until it first happens, and after an erase. */
   lookedOver: LookedOver | null;
+  /** The opening prepared for the next time the app is opened, or null. See "The prepared opening". */
+  opening: PreparedOpening | null;
 };
+
+/**
+ * What the greeting screen shows in place of its fixed words, written from the
+ * note. `basis` is the note it was written from (see noteBasis): once the note
+ * differs, the opening is no longer used.
+ */
+export type PreparedOpening = { question: string; starters: string[]; madeAt: string; basis: string };
 
 export const MAX_NOTE_LINES = 6;
 export const MAX_LINE_LENGTH = 160;
 const MAX_REMOVED_KEPT = 40;
+/** The greeting screen shows four sentence starters. */
+export const OPENING_STARTER_COUNT = 4;
 
 export function emptyMemory(): MemoryContent {
-  return { v: 1, lines: [], removed: [], voicesCleared: {}, voicesClearedAll: null, revisedThrough: null, erasedAt: null, lookedOver: null };
+  return { v: 1, lines: [], removed: [], voicesCleared: {}, voicesClearedAll: null, revisedThrough: null, erasedAt: null, lookedOver: null, opening: null };
 }
 
 const isString = (value: unknown): value is string => typeof value === 'string';
@@ -133,6 +151,17 @@ export function parseMemoryContent(json: string): MemoryContent {
     }
   }
 
+  let opening: PreparedOpening | null = null;
+  if (data.opening && typeof data.opening === 'object') {
+    const { question, starters, madeAt, basis } = data.opening as Record<string, unknown>;
+    if (
+      isString(question) && question.trim() && isTime(madeAt) && isString(basis) &&
+      Array.isArray(starters) && starters.length === OPENING_STARTER_COUNT && starters.every((s) => isString(s) && s.trim())
+    ) {
+      opening = { question: question.trim(), starters: (starters as string[]).map((s) => s.trim()), madeAt, basis };
+    }
+  }
+
   return {
     v: 1,
     lines: lines.slice(0, MAX_NOTE_LINES),
@@ -142,6 +171,7 @@ export function parseMemoryContent(json: string): MemoryContent {
     revisedThrough: isString(data.revisedThrough) ? data.revisedThrough : null,
     erasedAt: isString(data.erasedAt) ? data.erasedAt : null,
     lookedOver,
+    opening,
   };
 }
 
@@ -167,6 +197,8 @@ export function removeNoteLine(content: MemoryContent, lineId: string): MemoryCo
     ...content,
     lines: content.lines.filter((candidate) => candidate.id !== lineId),
     removed: [...content.removed, line.text].slice(-MAX_REMOVED_KEPT),
+    // The prepared opening may have been written about this very line.
+    opening: null,
   };
 }
 
@@ -375,6 +407,7 @@ export function buildMemoryPromptSection(
       `How to hold it here:
 - This is the first thing you say today, and what they wrote today comes first. If today's entry does not clearly touch something in the note, write exactly as you would with no note at all.
 - Only when today's entry clearly touches a line of the note, your one question may recognise that this is not new: ask it so the person can wave it away, for example by wondering whether this is the same weight they have been carrying or something different. Do this at most once, inside your single question. It never adds a second question and never makes your reply longer.
+- If you are told that today's greeting already wondered about something from the note, that was the one time: do not wonder about it again. If they wrote about something else instead, follow them there and leave the greeting's subject alone.
 - Never recite the note, never list what is in it, and never bring up a line that today's entry has not touched.
 - Never point at yourself or at remembering. No "I remember", "last time", "you told me", "as you said before", and no mention of a note or of memory.
 - Never presume. Don't speak as though you know this person, their history or what they "always" do. The note is a few guesses from before; it may be wrong or out of date, and if today differs from it, today is right.
@@ -761,6 +794,177 @@ export async function reviseNote(
     const { saved } = await (deps.inTurn ? deps.inTurn(save) : save());
     if (dropped) return 'skipped';
     return saved ? 'revised' : 'failed';
+  } catch {
+    return 'failed';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The prepared opening (PAN-73)
+// ---------------------------------------------------------------------------
+//
+// Decided by David on 2026-12-25: the greeting and the sentence starters may
+// draw on the note before the person has written anything that day. This
+// relaxes the build 16 rule ("never bring up a line that today's entry has
+// not touched") for the greeting screen only. What did not move: it is an
+// invitation the person can ignore, it claims no knowledge of them, and a
+// brand-new person, or anyone with remembering paused, sees the fixed words.
+//
+// It is written ahead of time, after a conversation, so the greeting screen
+// does not wait for the AI when the app is opened.
+
+/** Longest opening question that is shown. It sits where "What's on your mind?" does. */
+export const MAX_OPENING_QUESTION_LENGTH = 90;
+/** Longest sentence starter. The fixed ones run to 27 characters. */
+export const MAX_OPENING_STARTER_LENGTH = 34;
+/** A prepared opening older than this is not used: what it picks up may have passed. */
+export const OPENING_MAX_AGE_DAYS = 30;
+/** The one word the model writes when the note gives it nothing fitting. */
+export const NO_OPENING_MARKER = 'NOTHING';
+
+/** The note an opening was written from. Order, case and punctuation do not count. */
+export function noteBasis(lines: { text: string }[]): string {
+  return lines
+    .map((line) => normaliseLine(line.text))
+    .filter(Boolean)
+    .sort()
+    .join('\n');
+}
+
+/**
+ * The prepared opening, if it may be shown now: there is a note, the opening
+ * was written from the note exactly as it stands, and it is not too old.
+ * Whether remembering is paused is the caller's check (services/memory.ts).
+ */
+export function usableOpening(content: MemoryContent, now: Date): { question: string; starters: string[] } | null {
+  const opening = content.opening;
+  if (!opening || content.lines.length === 0) return null;
+  if (opening.basis !== noteBasis(content.lines)) return null;
+  const ageDays = (now.getTime() - Date.parse(opening.madeAt)) / 86_400_000;
+  if (!(ageDays <= OPENING_MAX_AGE_DAYS)) return null;
+  return { question: opening.question, starters: opening.starters };
+}
+
+export const OPENING_SYSTEM_PROMPT = `You write the first words a person sees when they open Pania, a journaling app with one humble companion: a counselor, never a guru. You are given the short note the companion keeps of what this person has seemed to be carrying or has liked to explore. The person can read every line of that note and remove any of it.
+
+Write two things.
+
+1. One opening question. It is shown under "Hi" and the person's name, in place of the usual "What's on your mind?".
+- One sentence, ending in a question mark, at most ${MAX_OPENING_QUESTION_LENGTH} characters. No greeting word and no name: the app adds those.
+- It may gently bring up ONE thing from the note, as something they may or may not want to pick up. It must leave the door open to anything else, so they can ignore it without feeling an answer was expected. For example: "Is the move still weighing on you, or is something else here today?"
+- Prefer what came up most recently.
+- Use only what the note says, in words close to the note's own. Add no detail, no guess about how things have gone since, and no feeling the note does not state.
+- Never claim to know them, and never point at yourself or at remembering: no "I remember", "you told me", "you said", "last time", and no mention of a note or of memory. No "always", no "again" said as a verdict. No advice, no interpretation, no label.
+- It will be read at some later time you cannot know, perhaps tomorrow, perhaps in a few weeks. Write nothing that depends on the day.
+
+2. Four sentence starters the person can tap to begin writing. Each is in the person's own voice, is left unfinished, and ends with three dots.
+- Each at most ${MAX_OPENING_STARTER_LENGTH} characters.
+- One or two may pick up a subject from the note in a few plain words ("More about my father...", "Still thinking about rest...").
+- At least two stay open to anything at all, such as "Something happened today..." or "I'm grateful for...".
+- A starter names a subject, never a feeling the person has not stated: "About work..." and not "I'm still anxious about work...".
+
+How to answer:
+Exactly five lines and nothing else. The first starts with "QUESTION: ". The next four each start with "STARTER: ". If the note gives you nothing that fits these rules, write only the word ${NO_OPENING_MARKER}.`;
+
+/** The message that goes with OPENING_SYSTEM_PROMPT. */
+export function buildOpeningMessage(lines: MemoryLine[], previousQuestion: string | null, now: Date): string {
+  const when = (line: MemoryLine): string => {
+    const last = line.lastAt ?? line.firstAt;
+    const ago = last ? roughlyAgo(last, now) : null;
+    return ago ? ` (last came up ${ago})` : '';
+  };
+  return `The note:
+${lines.map((line) => `- ${line.text}${when(line)}`).join('\n')}
+${previousQuestion ? `\nThe opening question shown before this one (write a different one): "${previousQuestion}"\n` : ''}
+Write the opening question and the four sentence starters.`;
+}
+
+const POINTS_AT_REMEMBERING = /\b(i remember|i recall|you told me|you said|you mentioned|last time|my notes?|memory|memories)\b/i;
+
+/**
+ * Reads the model's answer. Returns null when it wrote NOTHING. Throws when
+ * the answer is not in the agreed form or breaks a limit that can be checked
+ * here, so a muddled answer means the fixed greeting, never a broken one.
+ */
+export function parseOpening(reply: string): { question: string; starters: string[] } | null {
+  const rows = reply
+    .split('\n')
+    .map((row) => row.trim())
+    .filter(Boolean);
+  if (rows.length === 1 && rows[0].replace(/[.\s]/g, '').toUpperCase() === NO_OPENING_MARKER) return null;
+  if (rows.length !== 1 + OPENING_STARTER_COUNT) throw new Error('Opening was not in the expected form');
+
+  const clean = (text: string) => text.replace(/^["\u201C]+|["\u201D]+$/g, '').replace(/\s+/g, ' ').trim();
+
+  const questionRow = rows[0].match(/^QUESTION:\s*(.+)$/i);
+  if (!questionRow) throw new Error('Opening question missing');
+  const question = clean(questionRow[1]);
+  if (!question.endsWith('?') || question.length > MAX_OPENING_QUESTION_LENGTH) throw new Error('Opening question unusable');
+  if (POINTS_AT_REMEMBERING.test(question)) throw new Error('Opening question points at remembering');
+
+  const starters: string[] = [];
+  const seen = new Set<string>();
+  for (const row of rows.slice(1)) {
+    const starterRow = row.match(/^STARTER:\s*(.+)$/i);
+    if (!starterRow) throw new Error('Sentence starter missing');
+    const starter = clean(starterRow[1]).replace(/\u2026$/, '...').replace(/\.{2,}$/, '...');
+    const key = normaliseLine(starter);
+    if (!key || seen.has(key)) throw new Error('Sentence starter repeated');
+    if (!starter.endsWith('...') || starter.length > MAX_OPENING_STARTER_LENGTH) throw new Error('Sentence starter unusable');
+    if (POINTS_AT_REMEMBERING.test(starter)) throw new Error('Sentence starter points at remembering');
+    seen.add(key);
+    starters.push(starter);
+  }
+  return { question, starters };
+}
+
+export type OpeningOutcome = 'prepared' | 'skipped' | 'failed';
+
+/**
+ * Writes the opening for the next time the app is opened, from the note as it
+ * stands. Does nothing unless memory is ready, remembering is on and there is
+ * a note, both before the model is asked and again before anything is saved.
+ * With `onlyIfMissing`, an opening that can still be shown is left alone.
+ * Never throws: any failure leaves things as they were.
+ */
+export async function prepareOpening(
+  deps: MemoryStoreDeps & {
+    askModel: (system: string, message: string) => Promise<string>;
+    now?: () => string;
+    inTurn?: <T>(run: () => Promise<T>) => Promise<T>;
+  },
+  options: { onlyIfMissing?: boolean } = {}
+): Promise<OpeningOutcome> {
+  try {
+    const started = await readMemory(deps);
+    if (started.status !== 'ready' || started.paused || started.content.lines.length === 0) return 'skipped';
+    const nowIso = deps.now ? deps.now() : new Date().toISOString();
+    if (options.onlyIfMissing && usableOpening(started.content, new Date(nowIso))) return 'skipped';
+
+    const basis = noteBasis(started.content.lines);
+    const answer = await deps.askModel(
+      OPENING_SYSTEM_PROMPT,
+      buildOpeningMessage(started.content.lines, started.content.opening?.question ?? null, new Date(nowIso))
+    );
+    const parsed = parseOpening(answer);
+
+    // Paused, erased or changed while the model was answering: it is dropped.
+    let dropped = false;
+    const save = () =>
+      changeMemory(deps, (current, paused) => {
+        if (paused || noteBasis(current.lines) !== basis || current.erasedAt !== started.content.erasedAt) {
+          dropped = true;
+          return null;
+        }
+        if (!parsed && !current.opening) {
+          dropped = true;
+          return null;
+        }
+        return { ...current, opening: parsed ? { ...parsed, madeAt: nowIso, basis } : null };
+      });
+    const { saved } = await (deps.inTurn ? deps.inTurn(save) : save());
+    if (dropped) return 'skipped';
+    return saved ? 'prepared' : 'failed';
   } catch {
     return 'failed';
   }
