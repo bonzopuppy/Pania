@@ -48,6 +48,11 @@ The companion draws on past entries: recurring themes, what the person was carry
     - Also in this build: copy a saved conversation by long press (PAN-70) and the profile page that never jumps (PAN-67).
   - Build 17, the privacy promises, built while build 16 is in use: data export, the Privacy Pledge page, the check that deleting an account removes everything, and the fix for two phones each making a key for a new account. Needs David's pledge wording and a change to the live database.
   - Build 18, the visible features: longer sessions with follow-up questions, summaries across entries over time, and reflection history and patterns. Needs Figma designs from David; option drafts are prepared while builds 16 and 17 are in progress.
+- Decided by David on 2026-12-25, after using build 16: the Privacy Pledge page and data export are not priorities and come out of build 17. The work goes back to the counselor experience. "The privacy features don't actually matter if no one finds it helpful." This replaces the build 17 and build 18 plan above:
+  - Build 17 is only what was already built: deleting an account removes everything, and one key per account. Nothing more is added to it.
+  - The pledge page and data export (PAN-15, PAN-16) wait in the backlog.
+  - The next build is for the counselor experience. What exactly goes in it is David's to choose (PAN-72). The candidates on record: sayings arriving in the conversation whenever one fits, in place of the separate step that shows four cards, and longer conversations with follow-up questions.
+  - Summaries across entries and reflection history stay held.
 - Open, raised by Claude on 2026-12-24: "insights" and "patterns" may conflict with the principle that Pania claims no special insight into the person. David rules on this before any design. Build 18 is also about as large as the other three together and may become its own stage.
 - Done when: the companion can refer accurately to something from a past entry without being asked, and the person can see and delete what it holds.
 
