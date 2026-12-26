@@ -18,7 +18,7 @@ If a feature, prompt, or piece of copy conflicts with this, the principle wins. 
 Work is tracked in Linear, in the **Pania** workspace (https://linear.app/pania), as of 2026-12-22.
 
 - Use the `linear-pania` connection only. Other Linear connections on this machine belong to other workspaces; never read from or write to them for Pania work. If `linear-pania` is unavailable, stop and say so.
-- Each roadmap stage is a Linear project, plus "Plumbing & Operations" and "Landing Page". The roadmap itself is in `docs/specs/future-sprints.md`.
+- Each roadmap stage is a Linear project, plus "Launch: a real app", "Plumbing & Operations" and "Landing Page". The roadmap itself is in `docs/specs/future-sprints.md`.
 - When work completes, update the matching Linear issue. When new work emerges, create an issue in the project it belongs to. Write issues in plain language for a product person, and note when one needs a decision or a Figma design from David.
 - `SPRINT.md` is frozen history as of 2026-12-22. Do not add to it or update it.
 - Security and privacy decisions: `docs/specs/security.md`
