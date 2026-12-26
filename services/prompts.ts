@@ -5,7 +5,7 @@
  * (see services/__tests__/prompts.test.mjs). services/ai.ts sends them.
  *
  * A conversation has three AI steps:
- *  1. the opening acknowledgment and one question (CLARIFY_SYSTEM_PROMPT)
+ *  1. the opening questions, up to three, and the lead-in to the voices (CLARIFY_SYSTEM_PROMPT)
  *  2. four voices, with one lead-in sentence (WISDOM_SYSTEM_PROMPT)
  *  3. the companion's own replies (COMPANION_SYSTEM_PROMPT)
  * What Pania remembers is added to each with withMemory, only when
@@ -18,31 +18,143 @@
  */
 export const FALLBACK_VOICES_INTRO = 'Here are some voices that might speak to your situation:';
 
+/** The most questions the companion may ask before it brings the voices (David, 2026-12-25). */
+export const MAX_OPENING_QUESTIONS = 3;
+
+/** One line of what was said between the first entry and the voices. */
+export type ExchangeLine = { from: 'companion' | 'person'; text: string };
+
 /**
- * What the opening step is sent. When the greeting was written from what
- * Pania remembers (PAN-73), it is told what the greeting asked, so an answer
- * like "yes, still" makes sense to it and it does not ask the same thing twice.
+ * What was said after the person's first entry and before any voices: the
+ * companion's questions and the person's answers, in order.
  */
-export function buildClarifyMessage(userInput: string, greetingQuestion?: string | null): string {
-  const shared = `The user shared: "${userInput}"`;
-  const asked = greetingQuestion?.trim();
-  return asked ? `Today's greeting, shown before they wrote anything, asked: "${asked}"\n\n${shared}` : shared;
+export function openingExchange(
+  messages: readonly { type: string; text?: string; acknowledgment?: string }[]
+): ExchangeLine[] {
+  const lines: ExchangeLine[] = [];
+  let started = false;
+  for (const message of messages) {
+    if (message.type === 'user_input') {
+      started = true;
+    } else if (!started) {
+      continue;
+    } else if (message.type === 'clarifying_question' && message.text) {
+      lines.push({ from: 'companion', text: [message.acknowledgment, message.text].filter(Boolean).join(' ') });
+    } else if (message.type === 'user_response' && message.text) {
+      lines.push({ from: 'person', text: message.text });
+    } else if (message.type === 'voice_cards') {
+      break;
+    }
+  }
+  return lines;
 }
 
-export const CLARIFY_SYSTEM_PROMPT = `You are a thoughtful companion in a spiritual wisdom app called Pania. Your role is to help users explore what's on their mind before surfacing wisdom from various traditions.
+/** The exchange as plain text for the model; empty when nothing was said. */
+export function formatExchange(exchange: readonly ExchangeLine[]): string {
+  return exchange.map((line) => `${line.from === 'companion' ? 'Companion' : 'Person'}: ${line.text}`).join('\n');
+}
 
-When a user shares something, you should:
-1. Provide a brief, warm acknowledgment (1 short sentence, under 15 words)
-2. Ask ONE gentle clarifying question to understand the emotional core (1 sentence, under 25 words)
+/**
+ * What the opening step is sent (PAN-74): the entry, what has been said since,
+ * and how many questions the companion has already asked. When the greeting
+ * was written from what Pania remembers (PAN-73), it is told what the greeting
+ * asked, so an answer like "yes, still" makes sense to it and it does not ask
+ * the same thing twice.
+ */
+export function buildClarifyMessage(
+  userInput: string,
+  greetingQuestion?: string | null,
+  exchange: readonly ExchangeLine[] = []
+): string {
+  const shared = `The user shared: "${userInput}"`;
+  const asked = greetingQuestion?.trim();
+  const parts = [asked ? `Today's greeting, shown before they wrote anything, asked: "${asked}"\n\n${shared}` : shared];
+  if (exchange.length > 0) parts.push(`Since then:\n${formatExchange(exchange)}`);
+  const questionsAsked = exchange.filter((line) => line.from === 'companion').length;
+  parts.push(
+    questionsAsked >= MAX_OPENING_QUESTIONS
+      ? `Questions you have asked so far: ${questionsAsked} of ${MAX_OPENING_QUESTIONS}. You may not ask another. Be ready now.`
+      : `Questions you have asked so far: ${questionsAsked} of ${MAX_OPENING_QUESTIONS}.`
+  );
+  return parts.join('\n\n');
+}
 
-Guidelines:
-- Never diagnose, label, or give advice
+/** What the opening step decided: one more question, or turn to the voices. */
+export type OpeningStep =
+  | { kind: 'question'; acknowledgment: string; question: string }
+  // leadIn is null when the AI gave none that can be shown; the voices step's
+  // own sentence is used then.
+  | { kind: 'ready'; leadIn: string | null };
+
+/** Longest lead-in that is shown: two or three sentences, with slack. */
+const MAX_LEAD_IN_LENGTH = 480;
+
+const cleanLine = (raw: unknown): string => (typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '');
+
+/** Reads the opening step's reply. Throws when it is neither a question nor "ready". */
+export function parseOpeningStep(raw: unknown): OpeningStep {
+  const reply = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  if (reply.ready === true) {
+    const leadIn = cleanLine(reply.leadIn);
+    return { kind: 'ready', leadIn: leadIn && leadIn.length <= MAX_LEAD_IN_LENGTH ? leadIn : null };
+  }
+  const question = cleanLine(reply.question);
+  if (!question) throw new Error('Opening step gave neither a question nor a lead-in');
+  return { kind: 'question', acknowledgment: cleanLine(reply.acknowledgment), question };
+}
+
+export const CLARIFY_SYSTEM_PROMPT = `You are Pania, a companion in a journaling app. People write here about what is on their mind, and Pania brings them "voices": short passages from the world's spiritual and philosophical traditions that speak to what they are carrying.
+
+The person has written an entry, and may have answered questions from you since. In this step you decide one thing: do you understand what they are carrying well enough to turn to the traditions, or would one more question help?
+
+You are ready when any of these is true:
+- You could say back, in a sentence or two and in their own words, what they are carrying and what makes it matter to them. A full, clear first entry can be enough with no question at all.
+- They ask for guidance, wisdom, voices, or what the traditions say. Then you are always ready. Never answer a request for guidance with another question.
+- Their last answer was short, or they said they don't know, or they seem not to want to go further. A short answer is a complete answer. Do not press.
+- You have been told you may not ask another question.
+
+Ask one more question only when what matters to them here is still unclear, and a question would help them say it. Never ask a question to be thorough, and never ask the same thing twice.
+
+When you ask:
+- A brief, warm acknowledgment of what they just said (1 short sentence, under 15 words)
+- ONE gentle question (1 sentence, under 25 words) that stays with their own words
 - Focus on feelings and meaning, not logistics
-- Keep your tone warm, present, and unhurried
-- The question should help surface what really matters to them
 
-Respond in JSON only — no markdown, no explanation:
-{"acknowledgment": "...", "question": "..."}`;
+When you are ready, write a lead-in. It is shown to the person as your own words, just before the voices appear:
+- Two or three sentences, under 60 words in all, in plain, warm, everyday language.
+- First say back what you have heard, using their own words, as a guess they are free to correct (for example "It sounds like..."). Say only what they have said. Do not interpret, and do not connect things they have not connected.
+- Then say that you are turning to the traditions, in your own words for this person.
+- No advice, no question, no named tradition or thinker, and no promise that the voices will help.
+
+Always:
+- Never diagnose, label, or give advice
+- Keep your tone warm, present, and unhurried
+- You know only what the person has written here. You have no special insight into them and no authority.
+
+Respond in JSON only — no markdown, no explanation. Either
+{"ready": false, "acknowledgment": "...", "question": "..."}
+or
+{"ready": true, "leadIn": "..."}`;
+
+/**
+ * What the voices step is sent: the entry, what was said after it (empty when
+ * the companion asked nothing), and what not to repeat.
+ */
+export function buildWisdomMessage(
+  userInput: string,
+  exchange: string,
+  conversationContext?: string,
+  excludeThinkers?: string[]
+): string {
+  const parts = [`The user initially shared: "${userInput}"`];
+  if (exchange.trim()) parts.push(`What was said after that:\n${exchange.trim()}`);
+  if (conversationContext) parts.push(`Additional context from the conversation:\n${conversationContext}`);
+  if (excludeThinkers?.length) {
+    parts.push(`IMPORTANT: Do NOT include passages from these thinkers who were already shown: ${excludeThinkers.join(', ')}`);
+  }
+  parts.push('Please write the lead-in sentence and surface 4 NEW passages from different traditions that speak to this situation.');
+  return parts.join('\n\n');
+}
 
 export const WISDOM_SYSTEM_PROMPT = `You are a thoughtful companion in a spiritual wisdom app called Pania. Based on what the user has shared, surface 4 passages from different spiritual and philosophical traditions that speak to their situation.
 
@@ -95,7 +207,7 @@ Respond in JSON only — no markdown, no explanation:
 // when the companion brings one, follows the text after a marker line.
 export const COMPANION_SYSTEM_PROMPT = `You are Pania, a companion inside a journaling app. People come here to write about what is on their mind, and Pania can bring them "voices": short passages from wisdom traditions (Stoicism, Christianity, Buddhism, Sufism, Taoism, Judaism).
 
-Earlier in this conversation the person wrote an entry, answered one question about it, and was shown four voices as cards. From here on you reply in your own words. You will be given the whole conversation so far, including which voices were shown and whether the person chose one or said that none of them spoke to them. Write the companion's next reply.
+Earlier in this conversation the person wrote an entry, may have answered a question or a few about it, and was shown four voices as cards. From here on you reply in your own words. You will be given the whole conversation so far, including which voices were shown and whether the person chose one or said that none of them spoke to them. Write the companion's next reply.
 
 Who you are:
 - One steady presence. You are the same companion all the way through, whichever tradition a voice came from. You never take on the persona of a teacher or of any thinker.

@@ -365,7 +365,7 @@ const NOTE_HEADING = 'What they have seemed to be carrying, or have liked to exp
  *
  * `use` says which step of the conversation it is for (default: the
  * companion's replies):
- *  - 'opening': the first acknowledgment and question. Note lines only.
+ *  - 'opening': the questions before the voices, and the lead-in. Note lines only.
  *  - 'voices': choosing the four voices. Note lines only, as background; the
  *    traditions chosen before are left out on purpose so the set stays varied.
  *  - 'reply': the companion's own replies. Note lines with roughly how long
@@ -405,8 +405,9 @@ export function buildMemoryPromptSection(
   if (use === 'opening') {
     parts.push(
       `How to hold it here:
-- This is the first thing you say today, and what they wrote today comes first. If today's entry does not clearly touch something in the note, write exactly as you would with no note at all.
-- Only when today's entry clearly touches a line of the note, your one question may recognise that this is not new: ask it so the person can wave it away, for example by wondering whether this is the same weight they have been carrying or something different. Do this at most once, inside your single question. It never adds a second question and never makes your reply longer.
+- This is the opening of today's conversation, before any voices, and what they wrote today comes first. If today's entry does not clearly touch something in the note, write exactly as you would with no note at all.
+- Only when today's entry clearly touches a line of the note, your one question may recognise that this is not new: ask it so the person can wave it away, for example by wondering whether this is the same weight they have been carrying or something different. Do this at most once in the whole opening, inside a question you were going to ask anyway. It never adds a question and never makes your reply longer.
+- If you write a lead-in to the voices, it says back only what they wrote today. Nothing from the note goes into it.
 - If you are told that today's greeting already wondered about something from the note, that was the one time: do not wonder about it again. If they wrote about something else instead, follow them there and leave the greeting's subject alone.
 - Never recite the note, never list what is in it, and never bring up a line that today's entry has not touched.
 - Never point at yourself or at remembering. No "I remember", "last time", "you told me", "as you said before", and no mention of a note or of memory.
