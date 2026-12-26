@@ -99,6 +99,15 @@ Set up on 2026-12-26 at David's direction: Stage 3 "really transforms this from 
 3. **Paid.** What the paid plan includes (PAN-80, David's decision: the free version listens and the paid one remembers and reaches out, or paid unlocks more voices), purchases (PAN-30, PAN-31, PAN-32), and a limit on use per account (PAN-81).
 4. **App Store.** The listing and Apple's privacy answers (PAN-82), a support contact (PAN-83), the Privacy Pledge page (PAN-15) and data export (PAN-16).
 
+Step 1, decided by David on 2026-12-26 (in the PAN-75 session):
+
+- **Cost (PAN-75), built:** the server records what every AI request cost, as counts and dollars only, in Pania's own database. Three reports give the total per day, the cost of an average conversation and the cost of an average person per month. They are read in the Supabase dashboard until the private dashboard exists. When an account is deleted its cost lines stay with the link to the account removed. Details and what it does and does not reveal: `docs/specs/security.md`, "What the Service Costs to Run".
+  - It takes effect only once the database change and the updated server function are put on the live service, which needs David's go-ahead each time. Build 18 is counted from that moment without a new build. Splitting cost by kind of request, and exact (not estimated) conversations, start with the next build.
+  - Prices are Anthropic's published ones, held in the server function and checked on 2026-12-26. They must be updated there if Anthropic changes them or the app changes model.
+- **One private dashboard for David (PAN-85), new:** a small web page, for David only, beside the landing page, showing cost, people, conversations and crashes in one place. Totals and averages only; cost per person as an anonymous spread, not names. Needs a Figma design first: David said "We'll explore Figma designs for the dashboard."
+- **Usage and flow (PAN-76), decided:** counts are kept in Pania's own database, not an outside analytics service. The app notes each step of a conversation by name only. An outside service would send each person's behaviour to another company, and session replay would capture what people write.
+- **Crashes (PAN-77), decided:** an outside crash-reporting service (Sentry, recommended by Claude), set up to strip all text before anything leaves the phone, with its headline numbers shown in the dashboard. Its current pricing and privacy settings are still to be checked before building.
+
 The order of work across projects, recommended by Claude and accepted by David on 2026-12-26: Launch step 1 now, alongside conversation tuning; then Stage 3 with Launch step 2; then Launch steps 3 and 4; then Stage 4.
 
 - Done when: a stranger can find Pania in the App Store, use it safely, and pay for it, and David can see what it costs and how it is used.

@@ -4,6 +4,7 @@
  */
 
 import { fetch as streamingFetch } from 'expo/fetch';
+import * as Crypto from 'expo-crypto';
 import { supabase } from './supabase';
 import { anonymize } from './anonymize';
 import { getUserName } from './storage';
@@ -100,8 +101,26 @@ async function withTimeout<T>(ms: number, run: (signal: AbortSignal) => Promise<
   }
 }
 
+/**
+ * What a request is for. Sent with each request so the server's cost log
+ * (PAN-75) can split cost by purpose. A fixed word, never anything written by
+ * the person; the server drops any other value.
+ */
+type RequestKind = 'opening' | 'voices' | 'reply' | 'note';
+
 class AIService {
   private cachedEmail: string | null = null;
+
+  /**
+   * A random number for the conversation in progress, so the server can add
+   * up what one conversation cost. It is made here, means nothing, and is not
+   * the journal entry's id. A new one is made each time a conversation starts.
+   */
+  private conversationId: string | null = null;
+
+  private costLabels(kind: RequestKind): { kind: RequestKind; conversation?: string } {
+    return this.conversationId ? { kind, conversation: this.conversationId } : { kind };
+  }
 
   private async anonymizeText(text: string): Promise<string> {
     const name = await getUserName();
@@ -115,7 +134,7 @@ class AIService {
   private async callClaudeStreaming(
     systemPrompt: string,
     userMessage: string,
-    options?: { model?: string; max_tokens?: number; prefill?: string; signal?: AbortSignal }
+    options: { kind: RequestKind; model?: string; max_tokens?: number; prefill?: string; signal?: AbortSignal }
   ): Promise<string> {
     const messages: Array<{ role: string; content: string }> = [
       { role: 'user', content: userMessage },
@@ -131,6 +150,7 @@ class AIService {
         model: options?.model || DEFAULT_MODEL,
         max_tokens: options?.max_tokens || 1024,
         stream: true,
+        ...this.costLabels(options.kind),
       },
       signal: options?.signal,
     });
@@ -221,6 +241,7 @@ class AIService {
         model: DEFAULT_MODEL,
         max_tokens: options.max_tokens,
         stream: true,
+        ...this.costLabels('reply'),
       }),
       signal: options.signal,
     });
@@ -291,6 +312,8 @@ class AIService {
     memory?: string | null,
     greetingQuestion?: string | null
   ): Promise<OpeningStep> {
+    // Nothing has been said back yet, so this is the start of a conversation.
+    if (exchange.length === 0) this.conversationId = Crypto.randomUUID();
     const safeInput = await this.anonymizeText(userInput);
     const safeExchange = await Promise.all(
       exchange.map(async (line) => ({ from: line.from, text: await this.anonymizeText(line.text) }))
@@ -300,7 +323,7 @@ class AIService {
       this.callClaudeStreaming(
         withMemory(CLARIFY_SYSTEM_PROMPT, safeMemory),
         buildClarifyMessage(safeInput, greetingQuestion, safeExchange),
-        { max_tokens: 1024, signal }
+        { kind: 'opening', max_tokens: 1024, signal }
       )
     );
 
@@ -331,7 +354,7 @@ class AIService {
         withMemory(WISDOM_SYSTEM_PROMPT, safeMemory),
         userMessage,
         // Four passages plus any model thinking; a truncated reply fails to parse
-        { max_tokens: 4096, signal }
+        { kind: 'voices', max_tokens: 4096, signal }
       )
     );
 
@@ -387,7 +410,7 @@ ${shownThinkers.length ? `Thinkers already shown (do not bring a voice from any 
   async askForMemoryNote(system: string, message: string): Promise<string> {
     const safeMessage = await this.anonymizeText(message);
     return withTimeout(TIMEOUT_MS.note, (signal) =>
-      this.callClaudeStreaming(system, safeMessage, { max_tokens: 1024, signal })
+      this.callClaudeStreaming(system, safeMessage, { kind: 'note', max_tokens: 1024, signal })
     );
   }
 }
