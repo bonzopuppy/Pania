@@ -63,6 +63,10 @@ The companion draws on past entries: recurring themes, what the person was carry
     - Decided by David on 2026-12-25: the counselor asks at most three questions before the cards, and the person asks for guidance by writing (no button for now; a button would need a Figma design).
     - Built, not yet on a phone: after each thing the person writes, the counselor either asks one more question or says back what it has heard, as a guess, and turns to the traditions. A clear first entry can go straight to the cards; a short answer or a request for guidance ends the questions. Four cards, the card design and the screen are unchanged. No database change.
     - Build 18 was cut on 2026-12-25 with David's go-ahead and sent to TestFlight. It carries this change and nothing else new. No change to the live database.
+- Decided by David on 2026-12-26, after installing build 18 ("good so far", after only a few entries): improving the conversation continues here over the coming weeks, and continuously after that, while Stage 3 and the Launch project start alongside it. This stage stays open as the home for conversation tuning.
+  - Still open here: David's read on build 18 (PAN-74), and summaries and reflection history (PAN-22, PAN-23), which wait on his ruling about "insights" below.
+  - Longer sessions with follow-up questions (PAN-21) is closed as covered by PAN-74.
+  - The Privacy Pledge page and data export (PAN-15, PAN-16) moved to Launch, step 4.
 - Open, raised by Claude on 2026-12-24: "insights" and "patterns" may conflict with the principle that Pania claims no special insight into the person. David rules on this before any design. Build 18 is also about as large as the other three together and may become its own stage.
 - Done when: the companion can refer accurately to something from a past entry without being asked, and the person can see and delete what it holds.
 
@@ -70,7 +74,8 @@ The companion draws on past entries: recurring themes, what the person was carry
 A morning or evening rhythm, and check-ins that refer to the person's own life instead of generic reminders.
 
 - Absorbs: Sprint 4 (Push Notifications) and Sprint 5 (Streak Tracking).
-- Likely home for the paid plan (Sprint 3): the free journal listens; the paid companion remembers and shows up. Not decided; the current monetization spec gates on voices.
+- Decided by David on 2026-12-26: this stage starts now, alongside conversation tuning in Stage 2. It holds only the counselor reaching out: notifications people can control, check-ins about their own life, a daily rhythm, and streaks. The paid plan moved to the Launch project.
+- Open, raised by Claude on 2026-12-26: a streak rewards coming back to the app, which sits uneasily with "always pointing beyond itself". David asked for streak tracking, so this is a question of what form it takes, and he rules on it before the streak work starts (PAN-84).
 - Done when: people open the app because the companion said something worth answering.
 
 ### Stage 4: It walks with you
@@ -78,14 +83,28 @@ Practices over days and weeks, drawn from whichever traditions fit: a suggested 
 
 - Done when: a person completes a practice over several days and the companion reflects back what changed.
 
+- As of 2026-12-26 this stage has no issues in Linear. They are written once Stage 3's check-ins exist, because a practice over several days depends on the counselor following up.
+
 ### Stage 5: It points outward
 When someone keeps responding to one tradition, the companion guides them toward that tradition's depth and its people: readings, teachers, local or online communities.
 
 - Most unknowns of any stage: it needs partnerships or a trusted directory. How this works is undecided.
 - Done when: people find a real community through Pania.
 
+### Launch: a real app
+Set up on 2026-12-26 at David's direction: Stage 3 "really transforms this from product idea into real app". The stages describe what the counselor does. This project, which runs alongside them, holds everything else a real app needs. Four steps, in order:
+
+1. **See what is happening.** What the service costs to run per person and in total (PAN-75), how the app is used (PAN-76), crash and error reporting (PAN-77), and long conversations getting slower and more expensive (PAN-60). Usage counts never include what a person wrote.
+2. **Safe for strangers.** How Pania responds when someone writes about self-harm (PAN-63), the first conversation for someone the counselor knows nothing about (PAN-78), the bugs a stranger would hit (PAN-57, PAN-58, PAN-41, PAN-71), the checks on real devices that account deletion and one key per account work (PAN-69, PAN-65), then a small invited group of testers (PAN-79).
+3. **Paid.** What the paid plan includes (PAN-80, David's decision: the free version listens and the paid one remembers and reaches out, or paid unlocks more voices), purchases (PAN-30, PAN-31, PAN-32), and a limit on use per account (PAN-81).
+4. **App Store.** The listing and Apple's privacy answers (PAN-82), a support contact (PAN-83), the Privacy Pledge page (PAN-15) and data export (PAN-16).
+
+The order of work across projects, recommended by Claude and accepted by David on 2026-12-26: Launch step 1 now, alongside conversation tuning; then Stage 3 with Launch step 2; then Launch steps 3 and 4; then Stage 4.
+
+- Done when: a stranger can find Pania in the App Store, use it safely, and pay for it, and David can see what it costs and how it is used.
+
 ### Alongside the stages
-Plumbing, not stages: Android launch (Sprint 3.5), moving builds to Apple's iOS 27 tools before April 2027, a dedicated email sender, and the post-launch privacy enhancements.
+Plumbing, not stages: Android launch (Sprint 3.5), moving builds to Apple's iOS 27 tools before April 2027, renewing the iOS signing certificate before 1 February 2027, a dedicated email sender, and the post-launch privacy enhancements.
 
 ---
 
