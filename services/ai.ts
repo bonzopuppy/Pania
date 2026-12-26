@@ -19,6 +19,10 @@ import {
   COMPANION_SYSTEM_PROMPT,
   WISDOM_SYSTEM_PROMPT,
   buildClarifyMessage,
+  buildWisdomMessage,
+  parseOpeningStep,
+  type ExchangeLine,
+  type OpeningStep,
   withMemory,
 } from './prompts';
 
@@ -272,33 +276,41 @@ class AIService {
   // note; nothing here returns stand-in content dressed up as a real reply.
 
   /**
+   * The opening step (PAN-74): one more question, or ready for the voices
+   * with a lead-in.
+   * @param exchange what has been said since the first entry (see openingExchange)
    * @param memory what Pania remembers, written for this step (see
    *   buildMemoryPromptSection, use 'opening'). Leave out when nothing is to
    *   be used; the instructions are then exactly as they were without memory.
    * @param greetingQuestion the greeting's question when it was written from
    *   what Pania remembers; leave out for the fixed greeting.
    */
-  async getClarifyingQuestion(
+  async getOpeningStep(
     userInput: string,
+    exchange: readonly ExchangeLine[] = [],
     memory?: string | null,
     greetingQuestion?: string | null
-  ): Promise<ClarifyResponse> {
+  ): Promise<OpeningStep> {
     const safeInput = await this.anonymizeText(userInput);
+    const safeExchange = await Promise.all(
+      exchange.map(async (line) => ({ from: line.from, text: await this.anonymizeText(line.text) }))
+    );
     const safeMemory = memory ? await this.anonymizeText(memory) : null;
     const response = await withTimeout(TIMEOUT_MS.clarify, (signal) =>
-      this.callClaudeStreaming(withMemory(CLARIFY_SYSTEM_PROMPT, safeMemory), buildClarifyMessage(safeInput, greetingQuestion), {
-        max_tokens: 1024,
-        signal,
-      })
+      this.callClaudeStreaming(
+        withMemory(CLARIFY_SYSTEM_PROMPT, safeMemory),
+        buildClarifyMessage(safeInput, greetingQuestion, safeExchange),
+        { max_tokens: 1024, signal }
+      )
     );
 
-    const parsed = this.parseJSON<ClarifyResponse>(response);
-    if (!parsed?.question) {
-      throw new Error('Clarifying question missing from AI reply');
-    }
-    return parsed;
+    return parseOpeningStep(this.parseJSON<unknown>(response));
   }
 
+  /**
+   * @param clarification what was said between the entry and the voices, as
+   *   text (see formatExchange); empty when the companion asked nothing.
+   */
   async getWisdomPassages(
     userInput: string,
     clarification: string,
@@ -312,12 +324,7 @@ class AIService {
       conversationContext ? this.anonymizeText(conversationContext) : Promise.resolve(undefined),
       memory ? this.anonymizeText(memory) : Promise.resolve(null),
     ]);
-    const userMessage = `The user initially shared: "${safeInput}"
-
-When asked to clarify, they said: "${safeClarification}"
-
-${safeContext ? `Additional context from the conversation:\n${safeContext}\n` : ''}${excludeThinkers?.length ? `IMPORTANT: Do NOT include passages from these thinkers who were already shown: ${excludeThinkers.join(', ')}\n` : ''}
-Please write the lead-in sentence and surface 4 NEW passages from different traditions that speak to this situation.`;
+    const userMessage = buildWisdomMessage(safeInput, safeClarification, safeContext, excludeThinkers);
 
     const response = await withTimeout(TIMEOUT_MS.wisdom, (signal) =>
       this.callClaudeStreaming(

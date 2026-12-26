@@ -21,7 +21,13 @@ import {
   loadPreparedOpening,
   reviseNoteAfterConversation,
 } from '@/services/memory';
-import { FALLBACK_VOICES_INTRO } from '@/services/prompts';
+import {
+  FALLBACK_VOICES_INTRO,
+  MAX_OPENING_QUESTIONS,
+  formatExchange,
+  openingExchange,
+  type ExchangeLine,
+} from '@/services/prompts';
 import { router, useFocusEffect } from 'expo-router';
 import SignupModal from '@/components/SignupModal';
 
@@ -41,8 +47,12 @@ const FigmaColors = {
 // `memory` is what Pania remembers, written for that step, when there is any
 // to use (else null).
 type AiCall =
-  | { kind: 'clarify'; userInput: string; memory: string | null; greetingQuestion: string | null }
-  | { kind: 'voices'; userInput: string; clarification: string; memory: string | null }
+  // The opening step: one more question, or the lead-in to the voices.
+  // `exchange` is what has been said since the first entry.
+  | { kind: 'clarify'; userInput: string; exchange: ExchangeLine[]; memory: string | null; greetingQuestion: string | null }
+  // `leadInShown`: the companion's lead-in is already on screen, so the
+  // voices step's own sentence is not added as well.
+  | { kind: 'voices'; userInput: string; clarification: string; leadInShown: boolean; memory: string | null }
   // The companion's own words, from the conversation so far as text.
   | { kind: 'reply'; transcript: string; shownThinkers: string[]; memory: string | null };
 
@@ -77,7 +87,6 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     addGreeting,
     submitUserInput,
     addClarifyingQuestion,
-    submitUserResponse,
     addUserMessage,
     setUserInput,
     setClarification,
@@ -471,8 +480,19 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
   const performAi = async (call: AiCall): Promise<() => void> => {
     switch (call.kind) {
       case 'clarify': {
-        const response = await aiService.getClarifyingQuestion(call.userInput, call.memory, call.greetingQuestion);
-        return () => addClarifyingQuestion(response.acknowledgment, response.question);
+        const step = await aiService.getOpeningStep(call.userInput, call.exchange, call.memory, call.greetingQuestion);
+        const asked = call.exchange.filter((line) => line.from === 'companion').length;
+        // The limit is kept here as well as in the instructions: a fourth
+        // question is never shown, whatever the AI sends back.
+        if (step.kind === 'question' && asked < MAX_OPENING_QUESTIONS) {
+          return () => addClarifyingQuestion(step.acknowledgment, step.question);
+        }
+        const leadIn = step.kind === 'ready' ? step.leadIn : null;
+        return () => {
+          // The companion's words come first; the voices follow under them.
+          if (leadIn) addVoicesIntro(leadIn);
+          setStage('loading_voices');
+        };
       }
       case 'voices': {
         const response = await aiService.getWisdomPassages(
@@ -487,7 +507,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
           addShownThinkers(response.passages.map(p => p.thinker)); // Track what we showed
           // One sentence in the companion's own words, from the same request
           // as the voices; the fixed line when it did not give one.
-          addVoicesIntro(response.intro ?? FALLBACK_VOICES_INTRO);
+          if (!call.leadInShown) addVoicesIntro(response.intro ?? FALLBACK_VOICES_INTRO);
           showVoiceCards(response.passages);
         };
       }
@@ -564,6 +584,7 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
       runAi({
         kind: 'clarify',
         userInput: state.userInput,
+        exchange: openingExchange(state.messages),
         memory: memoryRef.current.opening,
         greetingQuestion: (greeting?.type === 'greeting' && greeting.question) || null,
       });
@@ -571,7 +592,11 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
       runAi({
         kind: 'voices',
         userInput: state.userInput,
-        clarification: state.clarification,
+        // The questions and answers together, so the voices are chosen with
+        // the whole exchange in view. (state.clarification holds the person's
+        // answers alone, which is what the journal keeps.)
+        clarification: formatExchange(openingExchange(state.messages)) || state.clarification,
+        leadInShown: state.messages.some((message) => message.type === 'voices_intro'),
         memory: memoryRef.current.voices,
       });
     } else if (state.stage === 'generating_acknowledgment') {
@@ -594,15 +619,20 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
     const join = (before: string, addition: string) => (before ? `${before}\n\n${addition}` : addition);
     switch (call.kind) {
       case 'clarify': {
+        if (call.exchange.length > 0) {
+          // Written after a question had been asked: it belongs to the exchange.
+          setClarification(join(state.clarification, text));
+          runAi({ ...call, exchange: [...call.exchange, { from: 'person', text }] });
+          break;
+        }
         const userInput = join(call.userInput, text);
         setUserInput(userInput);
         runAi({ ...call, userInput });
         break;
       }
       case 'voices': {
-        const clarification = join(call.clarification, text);
-        setClarification(clarification);
-        runAi({ ...call, clarification });
+        setClarification(join(state.clarification, text));
+        runAi({ ...call, clarification: [call.clarification, `Person: ${text}`].filter(Boolean).join('\n') });
         break;
       }
       case 'reply':
@@ -627,7 +657,14 @@ export default function ChatContainer({ onOpenJournals, restoreEntryId }: ChatCo
       // Create initial journal entry for logged-in users
       initialEntryRef.current = createInitialEntry(text);
     } else if (state.stage === 'awaiting_response' && state.shownThinkers.length === 0) {
-      submitUserResponse(text);
+      // Before any voices: the companion decides whether to ask one more
+      // question or to turn to the traditions (PAN-74).
+      addUserMessage(text);
+      // The journal keeps the person's answers, in their own words.
+      setClarification(
+        [...openingExchange(state.messages).filter((line) => line.from === 'person').map((line) => line.text), text].join('\n\n')
+      );
+      setStage('loading_clarify');
     } else if (
       // An older saved conversation can be waiting for an answer after voices
       // were already shown; it joins the open conversation too.
